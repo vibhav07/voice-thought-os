@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Upload, Send, Loader2 } from "lucide-react";
-import { AnimatedGuitarStrings, BasketballMicGraphic } from "./CourtGuitarArt";
+import { Mic, Square, ArrowUp, Sparkles, Paperclip, Loader2 } from "lucide-react";
 
 interface VoiceCaptureProps {
   onCapture: (transcript: string) => Promise<void>;
@@ -29,13 +28,10 @@ export function VoiceCapture({
 }: VoiceCaptureProps) {
   const [transcript, setTranscript] = useState("");
   const [isListening, setIsListening] = useState(false);
-  const [isFocused, setIsFocused] = useState(false);
   const [micNote, setMicNote] = useState("");
   const [simIndex, setSimIndex] = useState(0);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const stringsExcited = isListening || isRouting || isFocused || transcript.trim().length > 0;
 
   const toggleMic = () => {
     if (isListening) {
@@ -51,7 +47,7 @@ export function VoiceCapture({
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      setMicNote("Web Speech API unavailable here — type a play or hit Call Play (Simulate).");
+      setMicNote("Voice dictation is unavailable in this browser. Type below or try a sample.");
       return;
     }
 
@@ -69,16 +65,16 @@ export function VoiceCapture({
       };
       rec.onerror = () => {
         setIsListening(false);
-        setMicNote("Mic permission denied. Type your riff or simulate a voice capture.");
+        setMicNote("Microphone access was blocked. Type below or try a sample capture.");
       };
       rec.onend = () => setIsListening(false);
       recognitionRef.current = rec;
       rec.start();
       setIsListening(true);
-      setMicNote("On air — speak naturally. Strings are hot, tap again to cut.");
+      setMicNote("Listening… tap the stop button when you're finished.");
     } catch {
       setIsListening(false);
-      setMicNote("Could not open mic. Use text input or Simulate Voice Input.");
+      setMicNote("Unable to start microphone. Type below or try a sample capture.");
     }
   };
 
@@ -97,7 +93,7 @@ export function VoiceCapture({
     setTranscript(sample);
     await onCapture(sample);
     setTranscript("");
-    setMicNote("Simulated voice play routed through the live engine.");
+    setMicNote("Sample voice note routed.");
   };
 
   const handleAudioUpload = (file: File | undefined) => {
@@ -107,68 +103,54 @@ export function VoiceCapture({
       ? `Audio memo (${cleanName}): capture key takeaways, create follow-up tasks for next week, and sync to local Markdown vault.`
       : `Uploaded audio file: ${file.name}. Configure server-side Whisper or Gemini audio transcription to decode live audio.`;
     setTranscript(simulated);
-    setMicNote(`Loaded track: ${file.name}`);
+    setMicNote(`Attached ${file.name}`);
   };
 
   return (
     <motion.section
-      initial={{ opacity: 0, y: 18 }}
+      initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 200, damping: 24 }}
-      className="relative overflow-hidden rounded-3xl border border-arena-700/90 bg-arena-900/90 p-5 sm:p-6 shadow-arena hardwood-panel fret-edge"
+      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+      className="mx-auto max-w-3xl pt-8 pb-2 sm:pt-12"
     >
-      {/* Animated 6-string guitar background */}
-      <AnimatedGuitarStrings excited={stringsExcited} />
+      {/* Centered Apple-style Hero */}
+      <div className="mb-8 text-center">
+        <h1 className="text-4xl font-semibold tracking-[-0.035em] text-ink-primary sm:text-[52px] sm:leading-[1.06]">
+          Speak a thought.
+          <br />
+          <span className="text-ink-secondary">Watch it take shape.</span>
+        </h1>
+        <p className="mx-auto mt-3.5 max-w-xl text-[15px] leading-relaxed text-ink-secondary sm:text-[17px]">
+          Zero-friction voice capture automatically structured into ideas, tasks, notes, and charts — private and local-first.
+        </p>
+      </div>
 
-      <div className="relative z-10">
-        {/* Top studio/court status line */}
-        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`h-2 w-2 rounded-full transition ${
-                isListening
-                  ? "bg-court-400 shadow-[0_0_10px_#FB923C]"
-                  : isRouting
-                    ? "bg-brass-400 shadow-[0_0_10px_#F5C451]"
-                    : "bg-turf-500/80"
-              }`}
-            />
-            <span className="font-display text-xs font-semibold uppercase tracking-[0.18em] text-brass-300">
-              {isListening
-                ? "Live Session — Recording"
-                : isRouting
-                  ? "Routing Play…"
-                  : "Capture Stage • Court & Studio Ready"}
-            </span>
-          </div>
-          <span className="font-mono text-[10px] uppercase tracking-wider text-chalk-400">
-            ⌘+Enter to Drop Riff
-          </span>
-        </div>
-
-        {/* Main capture row */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+      {/* Floating White Capture Surface */}
+      <div className="rounded-[28px] border border-black/[0.06] bg-surface p-4 shadow-apple-md sm:p-5">
+        <div className="flex items-start gap-3.5">
           <motion.button
             type="button"
             onClick={toggleMic}
-            whileHover={{ scale: 1.07, rotate: isListening ? 0 : -6 }}
-            whileTap={{ scale: 0.93 }}
-            transition={{ type: "spring", stiffness: 420, damping: 18 }}
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
+            transition={{ type: "spring", stiffness: 420, damping: 24 }}
             aria-label={isListening ? "Stop voice recording" : "Start voice recording"}
-            className={`relative flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
+            className={`mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white transition-colors ${
               isListening
-                ? "pulse-court border-brass-400 bg-court-600/30"
-                : "border-brass-500/60 bg-arena-950/90 hover:border-court-400"
+                ? "mic-pulse bg-apple-red"
+                : "bg-ink-primary hover:bg-ink-body"
             }`}
           >
-            <BasketballMicGraphic active={isListening} routing={isRouting} />
+            {isListening ? (
+              <Square className="h-4 w-4 fill-current" />
+            ) : (
+              <Mic className="h-5 w-5" strokeWidth={2} />
+            )}
           </motion.button>
 
           <div className="min-w-0 flex-1">
             <textarea
               value={transcript}
-              onFocus={() => setIsFocused(true)}
-              onBlur={() => setIsFocused(false)}
               onChange={(e) => setTranscript(e.target.value)}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -177,51 +159,50 @@ export function VoiceCapture({
                 }
               }}
               rows={2}
-              placeholder="Call a play, hum a riff, or speak a messy thought — e.g. 'Plot a bar chart of shooting % across 4 quarters…'"
-              className="w-full resize-none rounded-2xl border border-arena-700 bg-arena-950/85 px-4 py-3 text-sm text-chalk-100 placeholder:text-chalk-400/65 backdrop-blur focus:border-court-400 focus:outline-none focus:ring-2 focus:ring-court-500/20 transition"
+              placeholder="Tap the mic to speak, or type a note, reminder, or chart idea…"
+              className="w-full resize-none bg-transparent py-2 text-[16px] leading-relaxed text-ink-primary placeholder:text-ink-tertiary focus:outline-none"
             />
-            <AnimatePresence mode="wait">
-              {micNote && (
-                <motion.p
-                  key={micNote}
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  className="mt-1.5 font-mono text-[11px] text-brass-300"
-                  role="status"
-                >
-                  {micNote}
-                </motion.p>
-              )}
-            </AnimatePresence>
           </div>
         </div>
 
-        {/* Action controls */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+        <AnimatePresence mode="wait">
+          {micNote && (
+            <motion.p
+              key={micNote}
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              className="mt-1 pl-[62px] text-xs font-medium text-ink-secondary"
+              role="status"
+            >
+              {micNote}
+            </motion.p>
+          )}
+        </AnimatePresence>
+
+        {/* Quiet Bottom Bar */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-3">
           <div className="flex flex-wrap items-center gap-2">
             <motion.button
               type="button"
-              whileHover={{ scale: 1.03, y: -1 }}
               whileTap={{ scale: 0.96 }}
               onClick={handleSimulate}
               disabled={isRouting}
               data-testid="simulate-voice-btn"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-brass-400/45 bg-brass-500/12 px-3.5 py-2 text-xs font-bold tracking-wide text-brass-300 shadow-amp hover:border-brass-400 hover:bg-brass-500/20 disabled:opacity-50 transition"
+              className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-black/[0.07] disabled:opacity-50 transition"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5 text-apple-blue" strokeWidth={2} />
               Simulate Voice Input
             </motion.button>
 
             <motion.button
               type="button"
-              whileHover={{ scale: 1.03, y: -1 }}
               whileTap={{ scale: 0.96 }}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-arena-700 bg-arena-850/90 px-3.5 py-2 text-xs font-semibold text-chalk-200 hover:border-court-400/60 hover:text-chalk-50 transition"
+              className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-black/[0.07] hover:text-ink-primary transition"
             >
-              <Upload className="h-3.5 w-3.5" />
-              Load Audio Track
+              <Paperclip className="h-3.5 w-3.5" strokeWidth={2} />
+              Attach Audio
             </motion.button>
             <input
               ref={fileInputRef}
@@ -234,11 +215,10 @@ export function VoiceCapture({
 
           <motion.button
             type="button"
-            whileHover={{ scale: 1.04, y: -1 }}
-            whileTap={{ scale: 0.95 }}
+            whileTap={{ scale: 0.94 }}
             onClick={() => void handleSubmit()}
             disabled={!transcript.trim() || isRouting}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-court-500 via-court-400 to-brass-400 px-5 py-2 text-xs font-extrabold uppercase tracking-wider text-arena-950 shadow-leather hover:brightness-110 disabled:opacity-40 disabled:shadow-none transition"
+            className="inline-flex items-center gap-1.5 rounded-full bg-apple-blue px-4 py-1.5 text-xs font-medium text-white hover:bg-apple-blueHover disabled:bg-black/10 disabled:text-ink-tertiary transition"
           >
             {isRouting ? (
               <>
@@ -247,8 +227,8 @@ export function VoiceCapture({
               </>
             ) : (
               <>
-                <Send className="h-3.5 w-3.5" />
-                Route Thought
+                Route
+                <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.5} />
               </>
             )}
           </motion.button>

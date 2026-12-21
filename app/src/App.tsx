@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Download,
-  Search,
-  Database,
-  Cpu,
-  RotateCcw,
-  CheckCircle2,
-} from "lucide-react";
+import { Search, RotateCcw, Check, ChevronDown } from "lucide-react";
 import {
   db,
   FALLBACK_DEMO_THOUGHTS,
@@ -23,15 +16,14 @@ import {
 import { exportAllThoughtsBundle, exportThoughtMarkdown } from "./lib/markdown";
 import { VoiceCapture } from "./components/VoiceCapture";
 import { ThoughtCard } from "./components/ThoughtCard";
-import { ArenaBackdrop, BrandCrest } from "./components/CourtGuitarArt";
 
 const INTENT_FILTERS: { id: "all" | IntentType; label: string }[] = [
-  { id: "all", label: "All Plays" },
-  { id: "idea", label: "Riffs" },
-  { id: "reminder", label: "Shot Clock" },
-  { id: "note", label: "Playbook" },
+  { id: "all", label: "All" },
+  { id: "idea", label: "Ideas" },
+  { id: "reminder", label: "Reminders" },
+  { id: "note", label: "Notes" },
   { id: "chart", label: "Charts" },
-  { id: "spec", label: "Blueprints" },
+  { id: "spec", label: "Specs" },
 ];
 
 export default function App() {
@@ -51,7 +43,7 @@ export default function App() {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? "" : curr));
-    }, 3600);
+    }, 3200);
   };
 
   useEffect(() => {
@@ -93,9 +85,7 @@ export default function App() {
       await db.thoughts.put(routed);
       setThoughts((prev) => [routed, ...prev]);
       showToast(
-        `Swish! Routed as ${routed.intent.toUpperCase()} (${Math.round(
-          routed.confidence * 100
-        )}%) in ${routed.latency_ms ?? 1}ms`
+        `Saved as ${routed.intent} · ${Math.round(routed.confidence * 100)}% confidence`
       );
     } catch {
       const localFallback: Thought = {
@@ -114,7 +104,7 @@ export default function App() {
       };
       await db.thoughts.put(localFallback);
       setThoughts((prev) => [localFallback, ...prev]);
-      showToast("Saved offline to IndexedDB (amp proxy unreachable).");
+      showToast("Saved offline to local vault");
     } finally {
       setIsRouting(false);
     }
@@ -123,13 +113,13 @@ export default function App() {
   const handleUpdate = async (updated: Thought) => {
     await db.thoughts.put(updated);
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-    showToast("Playbook updated locally.");
+    showToast("Changes saved");
   };
 
   const handleDelete = async (id: string) => {
     await db.thoughts.delete(id);
     setThoughts((prev) => prev.filter((t) => t.id !== id));
-    showToast("Removed thought from locker.");
+    showToast("Thought removed");
   };
 
   const handleExportMarkdown = async (thought: Thought) => {
@@ -148,7 +138,7 @@ export default function App() {
       setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       showToast(res.message || `Synced to ${res.target}`);
     } catch {
-      showToast("Google sync unavailable — start the server or configure Apps Script webhook.");
+      showToast("Google sync unavailable right now");
     }
   };
 
@@ -160,7 +150,7 @@ export default function App() {
         b.created_at.localeCompare(a.created_at)
       )
     );
-    showToast("Locker reset to 8 pre-seeded voice plays.");
+    showToast("Demo vault restored");
   };
 
   const projectTags = useMemo(() => {
@@ -194,88 +184,54 @@ export default function App() {
   }, [thoughts]);
 
   return (
-    <div className="relative min-h-screen bg-arena-950 text-chalk-100">
-      {/* Custom SVG Half-Court & Guitar Fretboard Atmospheric Backdrop */}
-      <ArenaBackdrop />
-
-      {/* Vintage Amp Head / Arena Scoreboard Header */}
-      <header className="sticky top-0 z-30 border-b border-arena-700/80 bg-arena-950/82 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3.5">
-            <motion.div
-              whileHover={{ rotate: 18, scale: 1.06 }}
-              transition={{ type: "spring", stiffness: 300, damping: 16 }}
-            >
-              <BrandCrest />
-            </motion.div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="font-display text-2xl font-bold uppercase tracking-wider text-chalk-50 leading-none">
-                  voice-thought-os
-                </h1>
-                {/* Live mini guitar-amp equalizer */}
-                <div className="hidden items-end gap-0.5 h-3.5 sm:flex" aria-hidden="true">
-                  {[0.1, 0.35, 0.2, 0.5, 0.15].map((delay, i) => (
-                    <span
-                      key={i}
-                      className={`w-0.5 rounded-full ${
-                        isRouting ? "bg-court-400" : "bg-brass-400/75"
-                      } eq-bar`}
-                      style={{
-                        height: "100%",
-                        animationDelay: `${delay}s`,
-                        animationDuration: isRouting ? "0.42s" : "1.15s",
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-brass-300/85">
-                Hardwood Speed • Studio Sound • $0 Open Stack
-              </p>
-            </div>
+    <div className="min-h-screen bg-canvas text-ink-primary">
+      {/* Frosted Apple-style Navigation Bar */}
+      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/80 backdrop-blur-2xl">
+        <div className="mx-auto flex h-[54px] max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
+          <div className="flex items-center gap-2.5">
+            <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0" aria-hidden="true">
+              <rect x="2" y="8" width="3.2" height="8" rx="1.6" fill="#1D1D1F" />
+              <rect x="7.4" y="3.5" width="3.2" height="17" rx="1.6" fill="#1D1D1F" />
+              <rect x="12.8" y="6" width="3.2" height="12" rx="1.6" fill="#0071E3" />
+              <rect x="18.2" y="9.5" width="3.2" height="5" rx="1.6" fill="#1D1D1F" />
+            </svg>
+            <span className="text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
+              ThoughtOS
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setDemoMode((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider transition ${
-                demoMode
-                  ? "border-brass-400/50 bg-brass-500/12 text-brass-300"
-                  : "border-turf-400/45 bg-turf-500/12 text-turf-400"
-              }`}
+              className="rounded-full px-3 py-1 text-xs font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
             >
-              <Cpu className="h-3 w-3" />
-              {demoMode ? "DEMO_MODE=true" : "Live LLM"}
+              {demoMode ? "Demo Mode" : "Live Router"}
             </button>
 
             <button
               type="button"
               onClick={handleResetDemo}
-              title="Reset 8 demo plays"
-              className="inline-flex items-center gap-1 rounded-xl border border-arena-700 bg-arena-900 px-3 py-1.5 text-xs font-semibold text-chalk-200 hover:border-court-400/60 hover:text-chalk-50 transition"
+              title="Reset demo vault"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Reset</span>
             </button>
 
-            <motion.button
+            <button
               type="button"
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.95 }}
               onClick={() => showToast(exportAllThoughtsBundle(thoughts))}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-court-500 to-brass-400 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-arena-950 shadow-leather hover:brightness-110 transition"
+              className="rounded-full bg-apple-blue px-3.5 py-1.5 text-xs font-medium text-white hover:bg-apple-blueHover transition"
             >
-              <Download className="h-3.5 w-3.5" />
-              Export (.md)
-            </motion.button>
+              Export All
+            </button>
           </div>
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-        {/* Studio & Court Capture Stage */}
+      <main className="mx-auto max-w-6xl px-5 pb-20 sm:px-8">
+        {/* Hero Capture */}
         <VoiceCapture
           onCapture={handleCapture}
           simulateTranscripts={simulateTranscripts}
@@ -283,59 +239,31 @@ export default function App() {
           demoMode={demoMode}
         />
 
-        {/* Arena Scoreboard & Vintage Amp Telemetry Strip */}
-        <motion.section
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.08, type: "spring", stiffness: 220, damping: 24 }}
-          className="grid grid-cols-2 gap-3 sm:grid-cols-4"
-        >
-          <div className="rounded-2xl border border-arena-700/90 bg-arena-900/90 px-4 py-3 amp-grill shadow-amp">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-chalk-400">
-              Total Plays
-            </p>
-            <p className="shot-clock-text mt-0.5 text-3xl font-bold text-chalk-50 leading-none">
-              {String(thoughts.length).padStart(2, "0")}
-            </p>
-          </div>
+        {/* Quiet Inline Status Line */}
+        <div className="mx-auto mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-ink-tertiary">
+          <span>
+            <strong className="font-medium text-ink-secondary">{thoughts.length}</strong> thoughts
+          </span>
+          <span>·</span>
+          <span>
+            <strong className="font-medium text-ink-secondary">{counts.chart || 0}</strong> charts
+          </span>
+          <span>·</span>
+          <span>IndexedDB &amp; Markdown</span>
+          <span>·</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                serverOnline ? "bg-apple-green" : "bg-ink-tertiary"
+              }`}
+            />
+            {serverOnline ? "Local API connected" : "Offline mode"}
+          </span>
+        </div>
 
-          <div className="rounded-2xl border border-arena-700/90 bg-arena-900/90 px-4 py-3 amp-grill shadow-amp">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-chalk-400">
-              Court Charts
-            </p>
-            <p className="shot-clock-text mt-0.5 text-3xl font-bold text-court-400 leading-none">
-              {String(counts.chart || 0).padStart(2, "0")}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-arena-700/90 bg-arena-900/90 px-4 py-3 amp-grill shadow-amp">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-chalk-400">
-              Vault Deck
-            </p>
-            <p className="mt-1.5 flex items-center gap-1.5 font-display text-sm font-semibold uppercase tracking-wider text-brass-300">
-              <Database className="h-4 w-4 text-brass-400" />
-              IndexedDB + .md
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-arena-700/90 bg-arena-900/90 px-4 py-3 amp-grill shadow-amp">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-chalk-400">
-              Amp Proxy
-            </p>
-            <p className="mt-1.5 flex items-center gap-2 font-display text-sm font-semibold uppercase tracking-wider text-chalk-100">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  serverOnline ? "bg-turf-400 shadow-[0_0_8px_#6EE7B7]" : "bg-court-400"
-                }`}
-              />
-              {serverOnline ? "Online (:3001)" : "Offline Vault"}
-            </p>
-          </div>
-        </motion.section>
-
-        {/* Fluid Sliding Filter Bar */}
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-arena-700/80 bg-arena-900/80 p-1.5 backdrop-blur">
+        {/* Segmented Control & Search */}
+        <div className="mt-12 mb-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="inline-flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-full bg-subtle p-1">
             {INTENT_FILTERS.map((f) => {
               const active = intentFilter === f.id;
               return (
@@ -344,24 +272,20 @@ export default function App() {
                   type="button"
                   onClick={() => setIntentFilter(f.id)}
                   data-testid={`filter-${f.id}`}
-                  className={`relative rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-                    active ? "text-arena-950" : "text-chalk-300 hover:text-chalk-50"
+                  className={`relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                    active ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
                   }`}
                 >
                   {active && (
                     <motion.span
-                      layoutId="activeFilterPill"
-                      transition={{ type: "spring", stiffness: 380, damping: 28 }}
-                      className="absolute inset-0 rounded-xl bg-gradient-to-r from-court-500 to-brass-400 shadow-leather"
+                      layoutId="segmentedPill"
+                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
                     />
                   )}
                   <span className="relative z-10 flex items-center gap-1.5">
                     <span>{f.label}</span>
-                    <span
-                      className={`font-mono text-[10px] ${
-                        active ? "text-arena-950/75" : "text-chalk-400"
-                      }`}
-                    >
+                    <span className="tabular-nums text-[11px] text-ink-tertiary">
                       {counts[f.id] || 0}
                     </span>
                   </span>
@@ -371,44 +295,45 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <select
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-              aria-label="Filter by project tag"
-              className="rounded-xl border border-arena-700 bg-arena-900 px-3 py-2 font-mono text-xs text-chalk-200 focus:border-court-400 focus:outline-none"
-            >
-              {projectTags.map((tag) => (
-                <option key={tag} value={tag}>
-                  {tag === "all" ? "All tags" : `#${tag}`}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <select
+                value={tagFilter}
+                onChange={(e) => setTagFilter(e.target.value)}
+                aria-label="Filter by project tag"
+                className="appearance-none rounded-full bg-subtle py-1.5 pl-3.5 pr-8 text-xs font-medium text-ink-secondary focus:outline-none focus:ring-2 focus:ring-apple-blue/25 cursor-pointer"
+              >
+                {projectTags.map((tag) => (
+                  <option key={tag} value={tag}>
+                    {tag === "all" ? "All projects" : tag}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary" />
+            </div>
 
-            <div className="relative flex-1 sm:w-56">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-chalk-400" />
+            <div className="relative flex-1 sm:w-52">
+              <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-ink-tertiary" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search playbook…"
-                className="w-full rounded-xl border border-arena-700 bg-arena-900 py-2 pl-9 pr-3 text-xs text-chalk-100 placeholder:text-chalk-400/70 focus:border-court-400 focus:outline-none"
+                placeholder="Search"
+                className="w-full rounded-full bg-subtle py-1.5 pl-8 pr-3.5 text-xs text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-apple-blue/25"
               />
             </div>
           </div>
         </div>
 
-        {/* Animated Thought Feed */}
+        {/* Bento Thought Grid */}
         {filtered.length === 0 ? (
           <motion.div
             key="empty-state"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="rounded-3xl border border-dashed border-arena-700 bg-arena-900/40 p-12 text-center"
+            className="rounded-[24px] border border-black/[0.06] bg-white p-14 text-center"
           >
-            <p className="font-display text-lg uppercase tracking-wider text-chalk-300">
-              Empty Setlist
-            </p>
-            <p className="mt-1 text-xs text-chalk-400">
-              No thoughts match this filter. Clear search or drop a new voice play above.
+            <p className="text-base font-medium text-ink-primary">No matching thoughts</p>
+            <p className="mt-1 text-sm text-ink-secondary">
+              Try clearing your filter or record a new voice thought above.
             </p>
           </motion.div>
         ) : (
@@ -417,7 +342,7 @@ export default function App() {
             layout
             initial={false}
             animate={{ opacity: 1 }}
-            className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+            className="grid grid-cols-1 gap-5 lg:grid-cols-2"
           >
             <AnimatePresence mode="popLayout">
               {filtered.map((thought, idx) => (
@@ -436,22 +361,26 @@ export default function App() {
         )}
       </main>
 
-      {/* Spring Toast */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            initial={{ opacity: 0, y: 24, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.94 }}
-            transition={{ type: "spring", stiffness: 360, damping: 24 }}
-            role="status"
-            className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-2xl border border-brass-400/60 bg-arena-900/95 px-4 py-3 text-xs font-semibold text-chalk-50 shadow-2xl shadow-black/75 backdrop-blur"
-          >
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-court-400" />
-            <span>{toast}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Dynamic Island Floating Pill Toast */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.94 }}
+              transition={{ type: "spring", stiffness: 420, damping: 28 }}
+              role="status"
+              className="pointer-events-auto flex items-center gap-2 rounded-full bg-ink-primary px-4 py-2.5 text-xs font-medium text-white shadow-apple-lg"
+            >
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-apple-green text-ink-primary">
+                <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+              </span>
+              <span className="whitespace-nowrap">{toast}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

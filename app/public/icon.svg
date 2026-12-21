@@ -1,18 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <defs>
-    <radialGradient id="bball" cx="32%" cy="28%" r="72%">
-      <stop offset="0%" stop-color="#FDBA74"/>
-      <stop offset="45%" stop-color="#EA580C"/>
-      <stop offset="100%" stop-color="#7C2D12"/>
-    </radialGradient>
-  </defs>
-  <rect width="128" height="128" rx="28" fill="#0E0B09"/>
-  <circle cx="64" cy="64" r="50" fill="none" stroke="#F5C451" stroke-width="4"/>
-  <circle cx="64" cy="64" r="42" fill="url(#bball)"/>
-  <path d="M22 64 H106 M64 22 V106" stroke="#17120E" stroke-width="4.5"/>
-  <path d="M35 35 C49 49, 49 79, 35 93 M93 35 C79 49, 79 79, 93 93" fill="none" stroke="#17120E" stroke-width="4.5"/>
-  <path d="M64 38 C76 38, 84 48, 78 66 C74 78, 68 85, 64 90 C60 85, 54 78, 50 66 C44 48, 52 38, 64 38 Z" fill="#0E0B09" stroke="#F5C451" stroke-width="3.5"/>
-  <line x1="59" y1="45" x2="59" y2="79" stroke="#FAF4EB" stroke-width="2"/>
-  <line x1="64" y1="43" x2="64" y2="83" stroke="#F5C451" stroke-width="2.5"/>
-  <line x1="69" y1="45" x2="69" y2="79" stroke="#FAF4EB" stroke-width="2"/>
+  <rect width="128" height="128" rx="28" fill="#1D1D1F"/>
+  <rect x="34" y="52" width="10" height="24" rx="5" fill="#FFFFFF"/>
+  <rect x="52" y="34" width="10" height="60" rx="5" fill="#FFFFFF"/>
+  <rect x="70" y="44" width="10" height="40" rx="5" fill="#0071E3"/>
+  <rect x="88" y="56" width="10" height="16" rx="5" fill="#FFFFFF"/>
 </svg>

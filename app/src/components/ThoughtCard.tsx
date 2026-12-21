@@ -8,11 +8,10 @@ import {
   X,
   Trash2,
   Calendar,
-  AlertTriangle,
+  AlertCircle,
 } from "lucide-react";
 import type { IntentType, Thought } from "../types";
 import { ChartRenderer } from "./ChartRenderer";
-import { IntentEmblem } from "./CourtGuitarArt";
 
 interface ThoughtCardProps {
   thought: Thought;
@@ -23,43 +22,16 @@ interface ThoughtCardProps {
   onPushGoogle: (thought: Thought) => void;
 }
 
-const INTENT_META: Record<IntentType, { label: string; badge: string; bar: string }> = {
-  idea: {
-    label: "Riff / Idea",
-    badge: "bg-brass-500/15 text-brass-300 border-brass-400/40",
-    bar: "from-brass-400 to-court-400",
-  },
-  reminder: {
-    label: "Shot Clock",
-    badge: "bg-court-500/18 text-court-300 border-court-400/45",
-    bar: "from-court-500 to-brass-400",
-  },
-  note: {
-    label: "Playbook Note",
-    badge: "bg-chalk-100/10 text-chalk-100 border-chalk-300/30",
-    bar: "from-chalk-200 to-brass-400",
-  },
-  chart: {
-    label: "Court Chart",
-    badge: "bg-turf-500/15 text-turf-400 border-turf-400/35",
-    bar: "from-turf-400 to-brass-400",
-  },
-  spec: {
-    label: "Blueprint Spec",
-    badge: "bg-amber-600/18 text-amber-200 border-amber-400/35",
-    bar: "from-amber-400 to-court-500",
-  },
+const INTENT_META: Record<IntentType, { label: string; dot: string }> = {
+  idea: { label: "Idea", dot: "bg-apple-orange" },
+  reminder: { label: "Reminder", dot: "bg-apple-red" },
+  note: { label: "Note", dot: "bg-apple-indigo" },
+  chart: { label: "Chart", dot: "bg-apple-blue" },
+  spec: { label: "Spec", dot: "bg-apple-purple" },
 };
 
 export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function ThoughtCard(
-  {
-    thought,
-    index,
-    onUpdate,
-    onDelete,
-    onExportMarkdown,
-    onPushGoogle,
-  },
+  { thought, onUpdate, onDelete, onExportMarkdown, onPushGoogle },
   ref
 ) {
   const [editing, setEditing] = useState(false);
@@ -94,80 +66,56 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
     <motion.article
       ref={ref}
       layout
-      initial={{ opacity: 0, y: 16, scale: 0.985 }}
+      initial={{ opacity: 0, y: 14, scale: 0.99 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.95, y: -8 }}
+      exit={{ opacity: 0, scale: 0.96 }}
       transition={{
-        opacity: { duration: 0.24, ease: "easeOut" },
-        y: { type: "spring", stiffness: 320, damping: 26 },
-        scale: { type: "spring", stiffness: 320, damping: 26 },
-        layout: { type: "spring", stiffness: 300, damping: 28 },
+        opacity: { duration: 0.22, ease: "easeOut" },
+        y: { type: "spring", stiffness: 320, damping: 28 },
+        layout: { type: "spring", stiffness: 320, damping: 30 },
       }}
-      whileHover={{ y: -3 }}
       data-testid="thought-card"
       data-intent={thought.intent}
-      className="group relative flex flex-col overflow-hidden rounded-2xl border border-arena-700 bg-arena-900 p-4 sm:p-5 shadow-arena hardwood-panel fret-edge hover:border-court-500/65 transition-colors"
+      className="apple-card flex flex-col rounded-[24px] p-6 sm:p-7 transition-shadow duration-300"
     >
-      {/* Subtle corner spotlight glow on hover */}
-      <div
-        className="pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full opacity-0 blur-2xl group-hover:opacity-25 transition-opacity duration-500"
-        style={{ background: "radial-gradient(circle, #FB923C 0%, transparent 70%)" }}
-        aria-hidden="true"
-      />
-
-      {/* Top Row */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wide ${meta.badge}`}
-          >
-            <IntentEmblem intent={thought.intent} className="h-3.5 w-3.5" />
+      {/* Metadata row */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary">
+            <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
             {meta.label}
           </span>
-          <span className="rounded-full border border-arena-700 bg-arena-950/80 px-2.5 py-0.5 text-[10px] font-mono text-chalk-300">
-            #{thought.project_tag}
-          </span>
+          <span className="text-ink-tertiary">·</span>
+          <span className="text-ink-secondary">{thought.project_tag}</span>
           {lowConfidence && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-court-400/50 bg-court-500/15 px-2 py-0.5 text-[10px] font-bold text-court-300">
-              <AlertTriangle className="h-3 w-3" />
-              Review
+            <span className="inline-flex items-center gap-1 rounded-full bg-apple-orange/10 px-2 py-0.5 text-[11px] font-medium text-[#C93400]">
+              <AlertCircle className="h-3 w-3" />
+              Needs review
             </span>
           )}
         </div>
-
-        {/* Mini shot-clock confidence meter */}
-        <div className="flex items-center gap-2" title="Router confidence score">
-          <div className="h-1.5 w-14 overflow-hidden rounded-full bg-arena-800">
-            <motion.div
-              initial={{ width: 0 }}
-              animate={{ width: `${confPct}%` }}
-              transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-              className={`h-full rounded-full bg-gradient-to-r ${meta.bar}`}
-            />
-          </div>
-          <span className="font-mono text-[10px] font-semibold text-chalk-300">{confPct}%</span>
-        </div>
+        <span className="text-xs tabular-nums text-ink-tertiary">{confPct}%</span>
       </div>
 
       {/* Body / Inline Editor */}
       {editing ? (
-        <div className="relative z-10 mt-3.5 space-y-2.5">
+        <div className="mt-4 space-y-3">
           <input
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
-            className="w-full rounded-xl border border-arena-700 bg-arena-950 px-3 py-2 text-sm font-bold text-chalk-50 focus:border-court-400 focus:outline-none"
+            className="w-full rounded-xl border border-black/10 bg-subtle px-3 py-2 text-base font-semibold text-ink-primary focus:border-apple-blue focus:outline-none"
           />
           <textarea
             value={draftSummary}
             onChange={(e) => setDraftSummary(e.target.value)}
             rows={3}
-            className="w-full rounded-xl border border-arena-700 bg-arena-950 px-3 py-2 text-xs text-chalk-200 focus:border-court-400 focus:outline-none"
+            className="w-full rounded-xl border border-black/10 bg-subtle px-3 py-2 text-sm text-ink-body focus:border-apple-blue focus:outline-none"
           />
           <div className="flex flex-wrap gap-2">
             <select
               value={draftIntent}
               onChange={(e) => setDraftIntent(e.target.value as IntentType)}
-              className="rounded-xl border border-arena-700 bg-arena-950 px-2.5 py-1.5 text-xs text-chalk-100"
+              className="rounded-xl border border-black/10 bg-subtle px-3 py-1.5 text-xs text-ink-primary"
             >
               <option value="idea">Idea</option>
               <option value="reminder">Reminder</option>
@@ -179,114 +127,121 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
               value={draftTag}
               onChange={(e) => setDraftTag(e.target.value)}
               placeholder="project-tag"
-              className="flex-1 rounded-xl border border-arena-700 bg-arena-950 px-2.5 py-1.5 text-xs font-mono text-chalk-100"
+              className="flex-1 rounded-xl border border-black/10 bg-subtle px-3 py-1.5 text-xs text-ink-primary"
             />
           </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="inline-flex items-center gap-1 rounded-lg border border-arena-700 px-2.5 py-1 text-xs text-chalk-300 hover:text-chalk-50"
+              className="inline-flex items-center gap-1 rounded-full bg-subtle px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink-primary"
             >
               <X className="h-3 w-3" /> Cancel
             </button>
             <button
               type="button"
               onClick={saveEdit}
-              className="inline-flex items-center gap-1 rounded-lg bg-brass-400 px-3 py-1 text-xs font-bold text-arena-950 hover:bg-brass-300"
+              className="inline-flex items-center gap-1 rounded-full bg-apple-blue px-3.5 py-1.5 text-xs font-medium text-white hover:bg-apple-blueHover"
             >
               <Check className="h-3 w-3" /> Save
             </button>
           </div>
         </div>
       ) : (
-        <div className="relative z-10 mt-3.5">
-          <h3 className="font-display text-xl font-semibold leading-tight tracking-wide text-chalk-50">
+        <div className="mt-3.5">
+          <h3 className="text-[20px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
             {thought.title}
           </h3>
-          <p className="mt-1.5 text-sm leading-relaxed text-chalk-300">
+          <p className="mt-2 text-[15px] leading-relaxed text-ink-body">
             {thought.summary}
           </p>
         </div>
       )}
 
-      {/* Due date badge */}
+      {/* Due date */}
       {thought.due_date && (
-        <div className="relative z-10 mt-3 inline-flex w-fit items-center gap-1.5 rounded-lg border border-court-500/40 bg-court-600/15 px-2.5 py-1 text-xs font-semibold text-court-300">
+        <div className="mt-3.5 inline-flex w-fit items-center gap-1.5 rounded-full bg-apple-red/[0.08] px-3 py-1 text-xs font-medium text-[#D70015]">
           <Calendar className="h-3.5 w-3.5" />
-          Due: {thought.due_date}
+          {thought.due_date}
         </div>
       )}
 
       {/* Auto-rendered Chart / Mermaid */}
       {thought.mermaid_or_chart_data && (
-        <div className="relative z-10">
-          <ChartRenderer viz={thought.mermaid_or_chart_data} />
-        </div>
+        <ChartRenderer viz={thought.mermaid_or_chart_data} />
       )}
 
       {/* Action Items */}
       {thought.action_items && thought.action_items.length > 0 && (
-        <ul className="relative z-10 mt-3.5 space-y-1.5 border-t border-arena-800 pt-3">
+        <ul className="mt-5 space-y-2.5 border-t border-black/[0.05] pt-4">
           {thought.action_items.map((item, idx) => {
             const checked = thought.checked_items?.includes(idx) ?? false;
             return (
-              <li key={idx} className="flex items-start gap-2.5 text-xs text-chalk-200">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggleCheck(idx)}
-                  className="mt-0.5 h-3.5 w-3.5 rounded border-arena-600 bg-arena-950 accent-court-500 cursor-pointer"
-                />
-                <span className={checked ? "line-through text-chalk-400/60" : ""}>{item}</span>
+              <li key={idx} className="flex items-start gap-2.5 text-[13.5px] leading-snug text-ink-body">
+                <button
+                  type="button"
+                  onClick={() => toggleCheck(idx)}
+                  aria-label={checked ? "Mark incomplete" : "Mark complete"}
+                  className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition ${
+                    checked
+                      ? "border-apple-blue bg-apple-blue text-white"
+                      : "border-black/20 hover:border-apple-blue"
+                  }`}
+                >
+                  {checked && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                </button>
+                <span className={checked ? "line-through text-ink-tertiary" : ""}>{item}</span>
               </li>
             );
           })}
         </ul>
       )}
 
-      {/* Footer Actions */}
-      <div className="relative z-10 mt-auto pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-arena-800 pt-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <motion.button
+      {/* Quiet Footer */}
+      <div className="mt-auto pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-4">
+          <div className="flex items-center gap-2">
+            <button
               type="button"
-              whileTap={{ scale: 0.94 }}
               onClick={() => onExportMarkdown(thought)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-arena-700 bg-arena-850 px-2.5 py-1.5 text-[11px] font-semibold text-chalk-200 hover:border-brass-400/60 hover:text-brass-300 transition"
+              className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-black/[0.07] transition"
             >
-              <Download className="h-3 w-3" />
+              <Download className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={2} />
               Markdown
-            </motion.button>
-            <motion.button
+            </button>
+            <button
               type="button"
-              whileTap={{ scale: 0.94 }}
               onClick={() => onPushGoogle(thought)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
                 thought.synced_google
-                  ? "border-turf-400/45 bg-turf-500/15 text-turf-400"
-                  : "border-arena-700 bg-arena-850 text-chalk-200 hover:border-court-400/60 hover:text-court-300"
+                  ? "bg-apple-green/12 text-[#248A3D]"
+                  : "bg-subtle text-ink-primary hover:bg-black/[0.07]"
               }`}
             >
-              <CloudUpload className="h-3 w-3" />
+              <CloudUpload
+                className={`h-3.5 w-3.5 ${
+                  thought.synced_google ? "text-[#248A3D]" : "text-ink-secondary"
+                }`}
+                strokeWidth={2}
+              />
               {thought.synced_google ? "Synced" : "Google Sync"}
-            </motion.button>
+            </button>
           </div>
 
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setEditing((v) => !v)}
-              title="Inline edit"
-              className="rounded-lg p-1.5 text-chalk-400 hover:bg-arena-800 hover:text-brass-300 transition"
+              title="Edit"
+              className="rounded-full p-2 text-ink-tertiary hover:bg-subtle hover:text-ink-primary transition"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => onDelete(thought.id)}
-              title="Delete thought"
-              className="rounded-lg p-1.5 text-chalk-400 hover:bg-red-500/15 hover:text-red-400 transition"
+              title="Delete"
+              className="rounded-full p-2 text-ink-tertiary hover:bg-apple-red/10 hover:text-apple-red transition"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>

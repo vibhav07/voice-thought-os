@@ -65,7 +65,9 @@ async function main() {
     throw new Error("Expected at least 2 chart/mermaid cards when filtering by chart");
   }
 
-  // Screenshot 2: Auto-generated charts & Mermaid workflow
+  // Screenshot 2: Auto-generated charts & Mermaid workflow (scroll so full charts are visible)
+  await page.evaluate(() => window.scrollTo(0, 420));
+  await page.waitForTimeout(300);
   await page.screenshot({
     path: path.join(OUT_DIR, "02-chart-rendering.png"),
     fullPage: false,
