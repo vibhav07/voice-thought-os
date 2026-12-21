@@ -1,13 +1,13 @@
 import Dexie, { type Table } from "dexie";
 import type { GamificationStats, Thought, UserPreferences } from "./types";
 
-class ThoughtOSDatabase extends Dexie {
+export class ThoughtOSDatabase extends Dexie {
   thoughts!: Table<Thought, string>;
   preferences!: Table<UserPreferences, string>;
   gamification!: Table<GamificationStats, string>;
 
-  constructor() {
-    super("voice-thought-os-db");
+  constructor(dbName: string) {
+    super(dbName);
     this.version(1).stores({
       thoughts: "id, intent, project_tag, created_at, confidence",
     });
@@ -19,7 +19,36 @@ class ThoughtOSDatabase extends Dexie {
   }
 }
 
-export const db = new ThoughtOSDatabase();
+const dbCache = new Map<string, ThoughtOSDatabase>();
+
+/**
+ * Returns an isolated IndexedDB vault scoped strictly to the given userId.
+ */
+export function getUserDb(userId: string): ThoughtOSDatabase {
+  const safeId = userId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const dbName = safeId === "demo" ? "voice-thought-os-db" : `voice-thought-os-user-${safeId}`;
+  const existing = dbCache.get(dbName);
+  if (existing) return existing;
+  const instance = new ThoughtOSDatabase(dbName);
+  dbCache.set(dbName, instance);
+  return instance;
+}
+
+export const db = getUserDb("demo");
+
+export function createFreshGamification(): GamificationStats {
+  return {
+    id: "default",
+    last_active_date: new Date().toISOString().slice(0, 10),
+    streak_days: 1,
+    xp: 0,
+    hp: 50,
+    cookies_completed: 0,
+    today_captures: 0,
+    today_focus_min: 0,
+    today_shipped: 0,
+  };
+}
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   id: "default",

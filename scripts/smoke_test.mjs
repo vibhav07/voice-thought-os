@@ -28,6 +28,14 @@ async function main() {
   });
 
   await page.goto(APP_URL, { waitUntil: "networkidle" });
+  const demoBtn = page.locator('[data-testid="demo-guest-btn"]');
+  if (await demoBtn.isVisible().catch(() => false)) {
+    await page.screenshot({
+      path: path.join(OUT_DIR, "08-auth-portal.png"),
+      fullPage: false,
+    });
+    await demoBtn.click();
+  }
   await page.waitForSelector('[data-testid="thought-card"]', { timeout: 10000 });
   // Allow Recharts & Mermaid SVGs to render cleanly
   await page.waitForTimeout(1500);
@@ -106,6 +114,10 @@ async function main() {
     viewport: { width: 390, height: 844 },
   });
   await mobilePage.goto(APP_URL, { waitUntil: "networkidle" });
+  const mDemoBtn = mobilePage.locator('[data-testid="demo-guest-btn"]');
+  if (await mDemoBtn.isVisible().catch(() => false)) {
+    await mDemoBtn.click();
+  }
   await mobilePage.waitForSelector('[data-testid="thought-card"]', { timeout: 10000 });
   await mobilePage.waitForTimeout(800);
   await mobilePage.screenshot({

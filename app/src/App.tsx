@@ -11,13 +11,15 @@ import {
   Timer,
   Network,
   Sparkles,
+  LogOut,
 } from "lucide-react";
 import {
-  db,
+  createFreshGamification,
   DEFAULT_GAMIFICATION,
   DEFAULT_PREFERENCES,
   FALLBACK_DEMO_THOUGHTS,
   FALLBACK_SIMULATE_TRANSCRIPTS,
+  getUserDb,
 } from "./db";
 import type {
   AppTab,
@@ -33,9 +35,17 @@ import {
   pushToGoogleWorkspace,
   routeTranscript,
 } from "./lib/api";
+import {
+  getActiveSession,
+  logoutSession,
+  markUserOnboarded,
+  type AuthSession,
+} from "./lib/auth";
 import { exportAllThoughtsBundle, exportThoughtMarkdown } from "./lib/markdown";
 import { downloadCalendarInvite } from "./lib/ics";
 import { getCookieMeta, UNLOCK_30M_THRESHOLD } from "./lib/cookie";
+import { AuthPortal } from "./components/AuthPortal";
+import { OnboardingFlow } from "./components/OnboardingFlow";
 import { VoiceCapture } from "./components/VoiceCapture";
 import { FocusRings } from "./components/FocusRings";
 import { ThoughtCard } from "./components/ThoughtCard";
@@ -62,6 +72,7 @@ const DOCK_TABS: { id: AppTab; label: string; icon: typeof Mic }[] = [
 ];
 
 export default function App() {
+  const [session, setSession] = useState<AuthSession | null>(() => getActiveSession());
   const [activeTab, setActiveTab] = useState<AppTab>("inbox");
   const [thoughts, setThoughts] = useState<Thought[]>([]);
   const [prefs, setPrefs] = useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -83,6 +94,11 @@ export default function App() {
     null
   );
 
+  const userDb = useMemo(
+    () => (session ? getUserDb(session.userId) : null),
+    [session?.userId]
+  );
+
   const showToast = (msg: string, undoId?: string) => {
     setToast({ msg, undoId });
     window.setTimeout(() => {
@@ -91,6 +107,7 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!session || !userDb) return;
     let mounted = true;
     async function bootstrap() {
       const health = await fetchHealth();
@@ -99,54 +116,66 @@ export default function App() {
         setDemoMode(health.demo_mode);
       }
 
-      const storedPrefs = await db.preferences.get("default");
+      const storedPrefs = await userDb!.preferences.get("default");
       if (storedPrefs) {
         if (mounted) setPrefs(storedPrefs);
       } else {
-        await db.preferences.put(DEFAULT_PREFERENCES);
+        const freshPrefs: UserPreferences = {
+          ...DEFAULT_PREFERENCES,
+          calibrated: session!.isDemo,
+        };
+        await userDb!.preferences.put(freshPrefs);
+        if (mounted) setPrefs(freshPrefs);
       }
 
-      const storedStats = await db.gamification.get("default");
+      const storedStats = await userDb!.gamification.get("default");
       if (storedStats) {
+        const base = session!.isDemo ? DEFAULT_GAMIFICATION : createFreshGamification();
         const merged: GamificationStats = {
-          ...DEFAULT_GAMIFICATION,
+          ...base,
           ...storedStats,
-          hp: typeof storedStats.hp === "number" ? storedStats.hp : DEFAULT_GAMIFICATION.hp,
+          hp: typeof storedStats.hp === "number" ? storedStats.hp : base.hp,
           cookies_completed:
             typeof storedStats.cookies_completed === "number"
               ? storedStats.cookies_completed
-              : DEFAULT_GAMIFICATION.cookies_completed,
+              : base.cookies_completed,
         };
         if (mounted) setStats(merged);
-        await db.gamification.put(merged);
+        await userDb!.gamification.put(merged);
       } else {
-        await db.gamification.put(DEFAULT_GAMIFICATION);
+        const freshStats = session!.isDemo ? DEFAULT_GAMIFICATION : createFreshGamification();
+        await userDb!.gamification.put(freshStats);
+        if (mounted) setStats(freshStats);
       }
 
-      const existing = await db.thoughts.orderBy("created_at").reverse().toArray();
-      const hasV2Data = existing.length > 0 && existing.some((t) => Boolean(t.project_name));
-      if (hasV2Data) {
+      const existing = await userDb!.thoughts.orderBy("created_at").reverse().toArray();
+      if (session!.isDemo) {
+        const hasV2Data = existing.length > 0 && existing.some((t) => Boolean(t.project_name));
+        if (hasV2Data) {
+          if (mounted) setThoughts(existing);
+          return;
+        }
+        const remote = await fetchDemoSamples();
+        const seed = remote?.samples || FALLBACK_DEMO_THOUGHTS;
+        if (mounted && remote?.simulate_transcripts?.length) {
+          setSimulateTranscripts(remote.simulate_transcripts);
+        }
+        await userDb!.thoughts.clear();
+        await userDb!.thoughts.bulkPut(seed);
+        const sorted = [...seed].sort((a, b) =>
+          b.created_at.localeCompare(a.created_at)
+        );
+        if (mounted) setThoughts(sorted);
+      } else {
+        // Real user vault starts clean and strictly isolated
         if (mounted) setThoughts(existing);
-        return;
       }
-
-      const remote = await fetchDemoSamples();
-      const seed = remote?.samples || FALLBACK_DEMO_THOUGHTS;
-      if (mounted && remote?.simulate_transcripts?.length) {
-        setSimulateTranscripts(remote.simulate_transcripts);
-      }
-      await db.thoughts.clear();
-      await db.thoughts.bulkPut(seed);
-      const sorted = [...seed].sort((a, b) =>
-        b.created_at.localeCompare(a.created_at)
-      );
-      if (mounted) setThoughts(sorted);
     }
     void bootstrap();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [session, userDb]);
 
   const existingProjects = useMemo(() => {
     const names = new Set<string>();
@@ -174,11 +203,12 @@ export default function App() {
       cookies_completed: stats.cookies_completed + (patch.cookies_completed || 0),
     };
     setStats(next);
-    await db.gamification.put(next);
+    if (userDb) await userDb.gamification.put(next);
     return next;
   };
 
   const handleCapture = async (transcript: string): Promise<Thought | null> => {
+    if (!userDb) return null;
     setIsRouting(true);
     try {
       const routed = await routeTranscript(transcript, {
@@ -187,7 +217,7 @@ export default function App() {
         existing_projects: existingProjects,
       });
       const mergedInto = existingProjects.includes(routed.project_name || "");
-      await db.thoughts.put(routed);
+      await userDb.thoughts.put(routed);
       setThoughts((prev) => [routed, ...prev]);
       await bumpStats({ today_captures: 1, xp: 15, hp: 5 });
       const domainLabel = routed.domain === "work" ? "Work" : "Personal";
@@ -227,7 +257,7 @@ export default function App() {
         raw_transcript: transcript,
         provider: "offline-local",
       };
-      await db.thoughts.put(localFallback);
+      await userDb.thoughts.put(localFallback);
       setThoughts((prev) => [localFallback, ...prev]);
       await bumpStats({ today_captures: 1, xp: 10, hp: 5 });
       showToast("Saved offline", localFallback.id);
@@ -237,26 +267,51 @@ export default function App() {
     }
   };
 
+  const handleOnboardingComplete = async (
+    nextPrefs: UserPreferences,
+    bonusHp: number
+  ) => {
+    if (!session || !userDb) return;
+    setPrefs(nextPrefs);
+    await userDb.preferences.put(nextPrefs);
+    await bumpStats({ hp: bonusHp, xp: 50 });
+    const updatedSession = markUserOnboarded(session.userId);
+    if (updatedSession) setSession(updatedSession);
+    setActiveTab("inbox");
+    showToast(`Welcome aboard · +${bonusHp} HP`);
+  };
+
+  const handleLogout = () => {
+    logoutSession();
+    setSession(null);
+    setThoughts([]);
+    setActiveTab("inbox");
+  };
+
   const handleUndo = async (id: string) => {
-    await db.thoughts.delete(id);
+    if (!userDb) return;
+    await userDb.thoughts.delete(id);
     setThoughts((prev) => prev.filter((t) => t.id !== id));
     setToast({ msg: "Undone" });
     window.setTimeout(() => setToast(null), 1800);
   };
 
   const handleUpdate = async (updated: Thought) => {
-    await db.thoughts.put(updated);
+    if (!userDb) return;
+    await userDb.thoughts.put(updated);
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     showToast("Saved");
   };
 
   const handleDelete = async (id: string) => {
-    await db.thoughts.delete(id);
+    if (!userDb) return;
+    await userDb.thoughts.delete(id);
     setThoughts((prev) => prev.filter((t) => t.id !== id));
     showToast("Removed");
   };
 
   const handleToggleMicroTask = async (thoughtId: string, taskId: string) => {
+    if (!userDb) return;
     const target = thoughts.find((t) => t.id === thoughtId);
     if (!target || !target.micro_tasks) return;
     let newlyDone = false;
@@ -277,7 +332,7 @@ export default function App() {
     });
 
     const updated = { ...target, micro_tasks: nextTasks };
-    await db.thoughts.put(updated);
+    await userDb.thoughts.put(updated);
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     if (newlyDone) {
       const next = await bumpStats({
@@ -302,6 +357,7 @@ export default function App() {
     xp: number,
     hpBonus: number
   ) => {
+    if (!userDb) return;
     const target = thoughts.find((t) => t.id === thoughtId);
     if (target?.micro_tasks) {
       const updated = {
@@ -310,7 +366,7 @@ export default function App() {
           mt.id === taskId ? { ...mt, done: true } : mt
         ),
       };
-      await db.thoughts.put(updated);
+      await userDb.thoughts.put(updated);
       setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     }
     const next = await bumpStats({
@@ -330,6 +386,7 @@ export default function App() {
     value: string,
     earnedHp: number
   ) => {
+    if (!userDb) return;
     const nextPrefs: UserPreferences = {
       ...prefs,
       life_profile: {
@@ -338,21 +395,23 @@ export default function App() {
       },
     };
     setPrefs(nextPrefs);
-    await db.preferences.put(nextPrefs);
+    await userDb.preferences.put(nextPrefs);
     await bumpStats({ hp: earnedHp, xp: 10 });
   };
 
   const handleLifeDeckFinish = async (bonusHp: number) => {
+    if (!userDb) return;
     const nextPrefs: UserPreferences = { ...prefs, calibrated: true };
     setPrefs(nextPrefs);
-    await db.preferences.put(nextPrefs);
+    await userDb.preferences.put(nextPrefs);
     await bumpStats({ hp: bonusHp, xp: 40 });
     showToast(`Life map tuned · +${bonusHp} HP bonus`);
   };
 
   const handleSavePrefs = async (next: UserPreferences) => {
+    if (!userDb) return;
     setPrefs(next);
-    await db.preferences.put(next);
+    await userDb.preferences.put(next);
     showToast(next.calibrated ? "Life profile saved" : "Preferences saved");
   };
 
@@ -373,13 +432,14 @@ export default function App() {
   };
 
   const handlePushGoogle = async (thought: Thought) => {
+    if (!userDb) return;
     try {
       const res = await pushToGoogleWorkspace(thought, demoMode);
       const updated = {
         ...thought,
         synced_google: res.status === "synced" || res.status === "simulated",
       };
-      await db.thoughts.put(updated);
+      await userDb.thoughts.put(updated);
       setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       showToast(res.message || `Synced to ${res.target}`);
     } catch {
@@ -418,6 +478,23 @@ export default function App() {
     }
     return map;
   }, [thoughts]);
+
+  // 1. Unauthenticated -> Show Apple-style Auth Portal
+  if (!session) {
+    return <AuthPortal onAuthenticated={(s) => setSession(s)} />;
+  }
+
+  // 2. Brand-new user -> From-scratch Brain Dump + Life Questions onboarding
+  if (!session.onboarded) {
+    return (
+      <OnboardingFlow
+        displayName={session.displayName}
+        initialPrefs={prefs}
+        onCaptureInitialThought={handleCapture}
+        onComplete={handleOnboardingComplete}
+      />
+    );
+  }
 
   const capturePct = Math.min(1, stats.today_captures / Math.max(1, prefs.daily_capture_goal));
   const focusPct = Math.min(1, stats.today_focus_min / Math.max(1, prefs.daily_focus_goal_min));
@@ -462,7 +539,7 @@ export default function App() {
             </svg>
             <div className="text-left leading-tight">
               <div className="text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
-                ThoughtOS
+                {session.isDemo ? "ThoughtOS" : session.displayName}
               </div>
               <div className="flex items-center gap-1 text-[10px] font-medium text-ink-tertiary">
                 <span
@@ -505,6 +582,15 @@ export default function App() {
               className="flex h-9 w-9 items-center justify-center rounded-full text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
             >
               <Download className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title={`Sign out (${session.username})`}
+              className="flex h-9 w-9 items-center justify-center rounded-full text-ink-secondary hover:bg-apple-red/10 hover:text-apple-red transition"
+            >
+              <LogOut className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -598,9 +684,11 @@ export default function App() {
                 animate={{ opacity: 1 }}
                 className="rounded-[24px] border border-black/[0.06] bg-white p-12 text-center"
               >
-                <p className="text-sm font-medium text-ink-primary">No matching thoughts</p>
+                <p className="text-sm font-medium text-ink-primary">
+                  {thoughts.length === 0 ? "Your private vault is ready" : "No matching thoughts"}
+                </p>
                 <p className="mt-1 text-xs text-ink-secondary">
-                  Tap the mic above or clear your filter.
+                  Tap the mic orb above to capture your first thought.
                 </p>
               </motion.div>
             ) : (
@@ -696,7 +784,6 @@ export default function App() {
         </AnimatePresence>
       </div>
 
-      {/* Floating Frosted iOS Bottom Tab Bar */}
       <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-3">
         <nav
           aria-label="Primary app navigation"
