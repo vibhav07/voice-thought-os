@@ -41,6 +41,13 @@ import {
   markUserOnboarded,
   type AuthSession,
 } from "./lib/auth";
+import {
+  deleteCloudThought,
+  fetchCloudState,
+  upsertCloudPreferences,
+  upsertCloudStats,
+  upsertCloudThought,
+} from "./lib/supabase";
 import { exportAllThoughtsBundle, exportThoughtMarkdown } from "./lib/markdown";
 import { downloadCalendarInvite } from "./lib/ics";
 import { getCookieMeta, UNLOCK_30M_THRESHOLD } from "./lib/cookie";
@@ -148,6 +155,26 @@ export default function App() {
         if (mounted) setStats(freshStats);
       }
 
+      if (session!.isCloud) {
+        const cloud = await fetchCloudState(session!.userId).catch(() => null);
+        if (cloud && mounted) {
+          if (cloud.preferences) {
+            setPrefs(cloud.preferences);
+            await userDb!.preferences.put(cloud.preferences);
+          }
+          if (cloud.gamification) {
+            setStats(cloud.gamification);
+            await userDb!.gamification.put(cloud.gamification);
+          }
+          if (cloud.thoughts.length > 0) {
+            await userDb!.thoughts.clear();
+            await userDb!.thoughts.bulkPut(cloud.thoughts);
+            setThoughts(cloud.thoughts);
+            return;
+          }
+        }
+      }
+
       const existing = await userDb!.thoughts.orderBy("created_at").reverse().toArray();
       if (session!.isDemo) {
         const hasV2Data = existing.length > 0 && existing.some((t) => Boolean(t.project_name));
@@ -204,6 +231,7 @@ export default function App() {
     };
     setStats(next);
     if (userDb) await userDb.gamification.put(next);
+    if (session?.isCloud) void upsertCloudStats(session.userId, next).catch(() => undefined);
     return next;
   };
 
@@ -218,6 +246,7 @@ export default function App() {
       });
       const mergedInto = existingProjects.includes(routed.project_name || "");
       await userDb.thoughts.put(routed);
+      if (session?.isCloud) void upsertCloudThought(session.userId, routed).catch(() => undefined);
       setThoughts((prev) => [routed, ...prev]);
       await bumpStats({ today_captures: 1, xp: 15, hp: 5 });
       const domainLabel = routed.domain === "work" ? "Work" : "Personal";
@@ -274,6 +303,9 @@ export default function App() {
     if (!session || !userDb) return;
     setPrefs(nextPrefs);
     await userDb.preferences.put(nextPrefs);
+    if (session.isCloud) {
+      void upsertCloudPreferences(session.userId, nextPrefs, true).catch(() => undefined);
+    }
     await bumpStats({ hp: bonusHp, xp: 50 });
     const updatedSession = markUserOnboarded(session.userId);
     if (updatedSession) setSession(updatedSession);
@@ -291,6 +323,7 @@ export default function App() {
   const handleUndo = async (id: string) => {
     if (!userDb) return;
     await userDb.thoughts.delete(id);
+    if (session?.isCloud) void deleteCloudThought(session.userId, id).catch(() => undefined);
     setThoughts((prev) => prev.filter((t) => t.id !== id));
     setToast({ msg: "Undone" });
     window.setTimeout(() => setToast(null), 1800);
@@ -299,6 +332,7 @@ export default function App() {
   const handleUpdate = async (updated: Thought) => {
     if (!userDb) return;
     await userDb.thoughts.put(updated);
+    if (session?.isCloud) void upsertCloudThought(session.userId, updated).catch(() => undefined);
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     showToast("Saved");
   };
@@ -306,6 +340,7 @@ export default function App() {
   const handleDelete = async (id: string) => {
     if (!userDb) return;
     await userDb.thoughts.delete(id);
+    if (session?.isCloud) void deleteCloudThought(session.userId, id).catch(() => undefined);
     setThoughts((prev) => prev.filter((t) => t.id !== id));
     showToast("Removed");
   };
@@ -333,6 +368,7 @@ export default function App() {
 
     const updated = { ...target, micro_tasks: nextTasks };
     await userDb.thoughts.put(updated);
+    if (session?.isCloud) void upsertCloudThought(session.userId, updated).catch(() => undefined);
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     if (newlyDone) {
       const next = await bumpStats({
@@ -367,6 +403,7 @@ export default function App() {
         ),
       };
       await userDb.thoughts.put(updated);
+      if (session?.isCloud) void upsertCloudThought(session.userId, updated).catch(() => undefined);
       setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     }
     const next = await bumpStats({
@@ -396,6 +433,9 @@ export default function App() {
     };
     setPrefs(nextPrefs);
     await userDb.preferences.put(nextPrefs);
+    if (session?.isCloud) {
+      void upsertCloudPreferences(session.userId, nextPrefs, Boolean(session.onboarded)).catch(() => undefined);
+    }
     await bumpStats({ hp: earnedHp, xp: 10 });
   };
 
@@ -404,6 +444,9 @@ export default function App() {
     const nextPrefs: UserPreferences = { ...prefs, calibrated: true };
     setPrefs(nextPrefs);
     await userDb.preferences.put(nextPrefs);
+    if (session?.isCloud) {
+      void upsertCloudPreferences(session.userId, nextPrefs, true).catch(() => undefined);
+    }
     await bumpStats({ hp: bonusHp, xp: 40 });
     showToast(`Life map tuned · +${bonusHp} HP bonus`);
   };
@@ -412,6 +455,9 @@ export default function App() {
     if (!userDb) return;
     setPrefs(next);
     await userDb.preferences.put(next);
+    if (session?.isCloud) {
+      void upsertCloudPreferences(session.userId, next, Boolean(session.onboarded)).catch(() => undefined);
+    }
     showToast(next.calibrated ? "Life profile saved" : "Preferences saved");
   };
 

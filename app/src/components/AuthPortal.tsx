@@ -7,6 +7,7 @@ import {
   registerUser,
   type AuthSession,
 } from "../lib/auth";
+import { isSupabaseConfigured } from "../lib/supabase";
 
 interface AuthPortalProps {
   onAuthenticated: (session: AuthSession) => void;
@@ -178,7 +179,11 @@ export function AuthPortal({ onAuthenticated }: AuthPortalProps) {
 
           <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-ink-tertiary">
             <Lock className="h-3 w-3" />
-            <span>PBKDF2-SHA256 encrypted · Isolated per-user vault</span>
+            <span>
+              {isSupabaseConfigured
+                ? "Supabase Cloud Sync · Encrypted & RLS protected"
+                : "PBKDF2-SHA256 encrypted · Isolated per-user vault"}
+            </span>
           </div>
         </div>
 

@@ -1,6 +1,8 @@
+import { isSupabaseConfigured, supabase } from "./supabase";
+
 export interface StoredUser {
   userId: string;
-  username: string; // lowercased unique identifier (email or username)
+  username: string;
   displayName: string;
   saltHex: string;
   hashHex: string;
@@ -14,6 +16,7 @@ export interface AuthSession {
   username: string;
   displayName: string;
   isDemo: boolean;
+  isCloud?: boolean;
   onboarded: boolean;
 }
 
@@ -91,10 +94,6 @@ export function getActiveSession(): AuthSession | null {
   }
 }
 
-export function listLocalUsernames(): string[] {
-  return readUsers().map((u) => u.username);
-}
-
 export async function registerUser(input: {
   name: string;
   username: string;
@@ -106,12 +105,36 @@ export async function registerUser(input: {
 
   if (!displayName) throw new Error("Please enter your name.");
   if (!username || username.length < 3) {
-    throw new Error("Enter a valid email or username (min 3 characters).");
+    throw new Error("Enter a valid email (min 3 characters).");
   }
   if (!password || password.length < 6) {
     throw new Error("Password must be at least 6 characters.");
   }
 
+  // Cloud auth via Supabase when configured
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signUp({
+      email: username,
+      password,
+      options: { data: { display_name: displayName } },
+    });
+    if (error) throw new Error(error.message);
+    if (!data.user) {
+      throw new Error("Check your email to confirm your account, then sign in.");
+    }
+    const session: AuthSession = {
+      userId: data.user.id,
+      username: data.user.email || username,
+      displayName,
+      isDemo: false,
+      isCloud: true,
+      onboarded: false,
+    };
+    saveSession(session);
+    return session;
+  }
+
+  // Local PBKDF2-SHA256 fallback when Supabase secrets aren't configured yet
   const users = readUsers();
   if (users.some((u) => u.username === username)) {
     throw new Error("An account with this email/username already exists. Sign in instead.");
@@ -142,6 +165,7 @@ export async function registerUser(input: {
     username: newUser.username,
     displayName: newUser.displayName,
     isDemo: false,
+    isCloud: false,
     onboarded: false,
   };
   saveSession(session);
@@ -156,7 +180,34 @@ export async function loginUser(input: {
   const password = input.password;
 
   if (!username || !password) {
-    throw new Error("Enter your email/username and password.");
+    throw new Error("Enter your email and password.");
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: username,
+      password,
+    });
+    if (error) throw new Error(error.message);
+    if (!data.user) throw new Error("Sign in failed.");
+
+    const { data: prefsRow } = await supabase
+      .from("user_preferences")
+      .select("onboarded")
+      .eq("user_id", data.user.id)
+      .maybeSingle();
+
+    const metaName = (data.user.user_metadata as { display_name?: string } | undefined)?.display_name;
+    const session: AuthSession = {
+      userId: data.user.id,
+      username: data.user.email || username,
+      displayName: metaName || username.split("@")[0],
+      isDemo: false,
+      isCloud: true,
+      onboarded: Boolean(prefsRow?.onboarded),
+    };
+    saveSession(session);
+    return session;
   }
 
   const users = readUsers();
@@ -176,6 +227,7 @@ export async function loginUser(input: {
     username: user.username,
     displayName: user.displayName,
     isDemo: false,
+    isCloud: false,
     onboarded: user.onboarded,
   };
   saveSession(session);
@@ -188,6 +240,7 @@ export function enterDemoSession(): AuthSession {
     username: "demo@thoughtos.local",
     displayName: "Demo",
     isDemo: true,
+    isCloud: false,
     onboarded: true,
   };
   saveSession(session);
@@ -211,5 +264,8 @@ export function markUserOnboarded(userId: string): AuthSession | null {
 }
 
 export function logoutSession(): void {
+  if (isSupabaseConfigured && supabase) {
+    void supabase.auth.signOut().catch(() => undefined);
+  }
   window.localStorage.removeItem(SESSION_KEY);
 }

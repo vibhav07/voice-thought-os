@@ -34,6 +34,8 @@ jobs:
       - name: Build PWA for GitHub Pages
         env:
           VITE_BASE_PATH: /voice-thought-os/
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm --prefix app run build
 
       - name: Upload Pages artifact
