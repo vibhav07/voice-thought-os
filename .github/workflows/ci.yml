@@ -1,0 +1,31 @@
+name: CI (Tests & Build)
+
+on:
+  push:
+    branches: ["dev"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install server dependencies & run unit tests
+        run: |
+          npm --prefix server ci
+          npm --prefix server test
+
+      - name: Install app dependencies & build
+        env:
+          VITE_BASE_PATH: /voice-thought-os/
+        run: |
+          npm --prefix app ci
+          npm --prefix app run build

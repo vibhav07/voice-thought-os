@@ -2,7 +2,7 @@ name: Deploy ThoughtOS PWA to GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "dev"]
   workflow_dispatch:
 
 permissions:
@@ -18,30 +18,53 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout production (main)
         uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-src
+
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: dev-src
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: app/package-lock.json
 
-      - name: Install dependencies
-        run: npm --prefix app ci
-
-      - name: Build PWA for GitHub Pages
+      - name: Install & build production (main)
         env:
           VITE_BASE_PATH: /voice-thought-os/
+          VITE_APP_ENV: production
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: npm --prefix app run build
+        run: |
+          npm --prefix main-src/app ci
+          npm --prefix main-src/app run build
+
+      - name: Install & build dev
+        env:
+          VITE_BASE_PATH: /voice-thought-os/dev/
+          VITE_APP_ENV: dev
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          npm --prefix dev-src/app ci
+          npm --prefix dev-src/app run build
+
+      - name: Assemble Pages artifact
+        run: |
+          mkdir -p pages-dist/dev
+          cp -r main-src/app/dist/. pages-dist/
+          cp -r dev-src/app/dist/. pages-dist/dev/
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: app/dist
+          path: pages-dist
 
   deploy:
     environment:
