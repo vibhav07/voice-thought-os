@@ -3,10 +3,16 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    background-color: #0e0b09;
+  }
+
   body {
-    background-color: #0b0d10;
-    color: #f1f5f9;
+    background-color: #0e0b09;
+    color: #faf4eb;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
   }
 
   ::-webkit-scrollbar {
@@ -14,31 +20,110 @@
     height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: #12151b;
+    background: #14100c;
   }
   ::-webkit-scrollbar-thumb {
-    background: #2a3240;
+    background: #3e3026;
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #3f4b5e;
+    background: #ea580c;
   }
 }
 
-.pulse-ring {
-  box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.55);
-  animation: pulse-ring 1.6s infinite;
+/* Subtle roasted walnut / acoustic hardwood texture */
+.hardwood-panel {
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 244, 224, 0.03) 0%,
+      rgba(14, 11, 9, 0.12) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(245, 196, 81, 0.015) 0px,
+      rgba(245, 196, 81, 0.015) 1px,
+      transparent 1px,
+      transparent 28px
+    );
 }
 
-@keyframes pulse-ring {
+/* Subtle vintage guitar amp grill pattern */
+.amp-grill {
+  background-image:
+    radial-gradient(rgba(245, 196, 81, 0.08) 1px, transparent 1px),
+    radial-gradient(rgba(234, 88, 12, 0.06) 1px, transparent 1px);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+
+/* Basketball leather micro-dimple sheen */
+.leather-glow {
+  background-image: radial-gradient(
+    circle at 30% 25%,
+    rgba(253, 186, 116, 0.25) 0%,
+    rgba(234, 88, 12, 0.08) 45%,
+    transparent 75%
+  );
+}
+
+/* Fret wire top accent */
+.fret-edge {
+  position: relative;
+}
+.fret-edge::before {
+  content: "";
+  position: absolute;
+  inset-inline: 18px;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(245, 196, 81, 0.55) 28%,
+    rgba(234, 88, 12, 0.85) 50%,
+    rgba(245, 196, 81, 0.55) 72%,
+    transparent 100%
+  );
+  border-radius: 9999px;
+  opacity: 0.7;
+}
+
+.shot-clock-text {
+  font-family: "Oswald", sans-serif;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 18px rgba(234, 88, 12, 0.4);
+}
+
+.pulse-court {
+  box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.7);
+  animation: pulse-court 1.45s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes pulse-court {
   0% {
-    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.55);
+    box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.72), 0 0 0 0 rgba(245, 196, 81, 0.45);
   }
   70% {
-    box-shadow: 0 0 0 18px rgba(250, 204, 21, 0);
+    box-shadow: 0 0 0 22px rgba(234, 88, 12, 0), 0 0 0 10px rgba(245, 196, 81, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0);
+    box-shadow: 0 0 0 0 rgba(234, 88, 12, 0), 0 0 0 0 rgba(245, 196, 81, 0);
+  }
+}
+
+.eq-bar {
+  animation: eq-bounce 0.9s ease-in-out infinite;
+  transform-origin: bottom;
+}
+
+@keyframes eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
   }
 }
 

@@ -16,7 +16,7 @@ import {
 } from "recharts";
 import type { MermaidOrChartData } from "../types";
 
-const CHART_COLORS = ["#FACC15", "#F8FAFC", "#38BDF8", "#34D399", "#FB923C", "#A78BFA"];
+const CHART_COLORS = ["#EA580C", "#F5C451", "#FB923C", "#FAF4EB", "#34D399", "#D97706"];
 
 let mermaidInitialized = false;
 
@@ -27,13 +27,13 @@ function ensureMermaidInit() {
     theme: "dark",
     securityLevel: "loose",
     themeVariables: {
-      primaryColor: "#1E242E",
-      primaryTextColor: "#F8FAFC",
-      primaryBorderColor: "#FACC15",
-      lineColor: "#FACC15",
-      secondaryColor: "#12151B",
-      tertiaryColor: "#171B22",
-      fontFamily: "Inter, system-ui, sans-serif",
+      primaryColor: "#201914",
+      primaryTextColor: "#FAF4EB",
+      primaryBorderColor: "#EA580C",
+      lineColor: "#F5C451",
+      secondaryColor: "#17120E",
+      tertiaryColor: "#2C221B",
+      fontFamily: "Plus Jakarta Sans, system-ui, sans-serif",
     },
   });
   mermaidInitialized = true;
@@ -68,7 +68,7 @@ function MermaidDiagram({ code }: { code: string }) {
 
   if (error) {
     return (
-      <pre className="overflow-x-auto rounded-lg bg-charcoal-950 p-3 text-xs text-slate-300 font-mono border border-charcoal-700">
+      <pre className="overflow-x-auto rounded-xl bg-arena-950 p-3 text-xs text-chalk-200 font-mono border border-arena-700">
         {code}
       </pre>
     );
@@ -76,7 +76,7 @@ function MermaidDiagram({ code }: { code: string }) {
 
   return (
     <div
-      className="mermaid-container overflow-x-auto rounded-lg bg-charcoal-950/80 p-3 border border-charcoal-700/80"
+      className="mermaid-container overflow-x-auto rounded-xl bg-arena-950/90 p-3.5 border border-arena-700/80 shadow-amp"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );
@@ -87,9 +87,9 @@ export function ChartRenderer({ viz }: { viz: MermaidOrChartData }) {
 
   if (viz.type === "mermaid" && viz.mermaid) {
     return (
-      <div className="mt-3">
+      <div className="mt-3.5">
         {viz.title && (
-          <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-volt-400/90">
+          <p className="mb-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-brass-300">
             {viz.title}
           </p>
         )}
@@ -100,17 +100,17 @@ export function ChartRenderer({ viz }: { viz: MermaidOrChartData }) {
 
   if (viz.type === "table" && viz.columns && viz.rows) {
     return (
-      <div className="mt-3 overflow-x-auto rounded-lg border border-charcoal-700 bg-charcoal-950">
+      <div className="mt-3.5 overflow-x-auto rounded-xl border border-arena-700 bg-arena-950/95">
         {viz.title && (
-          <p className="border-b border-charcoal-700 px-3 py-2 text-xs font-medium uppercase tracking-wider text-volt-400">
+          <p className="border-b border-arena-700 px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-brass-300">
             {viz.title}
           </p>
         )}
-        <table className="w-full text-left text-xs text-slate-200">
-          <thead className="bg-charcoal-900 text-slate-400">
+        <table className="w-full text-left text-xs text-chalk-100">
+          <thead className="bg-arena-900 text-chalk-300">
             <tr>
               {viz.columns.map((c) => (
-                <th key={c} className="px-3 py-2 font-medium">
+                <th key={c} className="px-3 py-2 font-semibold">
                   {c}
                 </th>
               ))}
@@ -118,7 +118,7 @@ export function ChartRenderer({ viz }: { viz: MermaidOrChartData }) {
           </thead>
           <tbody>
             {viz.rows.map((row, idx) => (
-              <tr key={idx} className="border-t border-charcoal-800">
+              <tr key={idx} className="border-t border-arena-800">
                 {row.map((cell, ci) => (
                   <td key={ci} className="px-3 py-2 font-mono">
                     {String(cell)}
@@ -135,10 +135,12 @@ export function ChartRenderer({ viz }: { viz: MermaidOrChartData }) {
   const data = viz.data || [];
   if (data.length === 0) return null;
 
+  const gradId = `barGrad-${viz.type}-${data.length}`;
+
   return (
-    <div className="mt-3 rounded-lg border border-charcoal-700/80 bg-charcoal-950/90 p-3">
+    <div className="mt-3.5 rounded-xl border border-arena-700/90 bg-arena-950/90 p-3.5 shadow-amp">
       {viz.title && (
-        <p className="mb-2 text-xs font-medium uppercase tracking-wider text-volt-400/90">
+        <p className="mb-2 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-brass-300">
           {viz.title}
         </p>
       )}
@@ -146,25 +148,25 @@ export function ChartRenderer({ viz }: { viz: MermaidOrChartData }) {
         <ResponsiveContainer width="100%" height="100%">
           {viz.type === "line" ? (
             <LineChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#2A3240" />
-              <XAxis dataKey="label" tick={{ fill: "#94A3B8", fontSize: 11 }} />
-              <YAxis tick={{ fill: "#94A3B8", fontSize: 11 }} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#3E3026" />
+              <XAxis dataKey="label" tick={{ fill: "#C7B8A5", fontSize: 11 }} />
+              <YAxis tick={{ fill: "#C7B8A5", fontSize: 11 }} />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "#12151B",
-                  border: "1px solid #2A3240",
-                  borderRadius: "8px",
+                  backgroundColor: "#17120E",
+                  border: "1px solid #EA580C",
+                  borderRadius: "10px",
                   fontSize: "12px",
-                  color: "#F8FAFC",
+                  color: "#FAF4EB",
                 }}
               />
               <Line
                 type="monotone"
                 dataKey="value"
-                stroke="#FACC15"
-                strokeWidth={2.5}
-                dot={{ r: 4, fill: "#FACC15" }}
-                activeDot={{ r: 6, fill: "#FDE047" }}
+                stroke="#F5C451"
+                strokeWidth={3}
+                dot={{ r: 5, fill: "#EA580C", stroke: "#FAF4EB", strokeWidth: 1.5 }}
+                activeDot={{ r: 7, fill: "#F5C451", stroke: "#0E0B09", strokeWidth: 2 }}
               />
             </LineChart>
           ) : viz.type === "pie" ? (
@@ -176,6 +178,8 @@ export function ChartRenderer({ viz }: { viz: MermaidOrChartData }) {
                 cx="50%"
                 cy="50%"
                 outerRadius={70}
+                stroke="#17120E"
+                strokeWidth={2}
                 label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
               >
                 {data.map((_, idx) => (
@@ -184,30 +188,37 @@ export function ChartRenderer({ viz }: { viz: MermaidOrChartData }) {
               </Pie>
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "#12151B",
-                  border: "1px solid #2A3240",
-                  borderRadius: "8px",
+                  backgroundColor: "#17120E",
+                  border: "1px solid #F5C451",
+                  borderRadius: "10px",
                   fontSize: "12px",
-                  color: "#F8FAFC",
+                  color: "#FAF4EB",
                 }}
               />
             </PieChart>
           ) : (
             <BarChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#2A3240" vertical={false} />
-              <XAxis dataKey="label" tick={{ fill: "#94A3B8", fontSize: 11 }} />
-              <YAxis tick={{ fill: "#94A3B8", fontSize: 11 }} />
+              <defs>
+                <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#F5C451" />
+                  <stop offset="55%" stopColor="#FB923C" />
+                  <stop offset="100%" stopColor="#C2410C" />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#3E3026" vertical={false} />
+              <XAxis dataKey="label" tick={{ fill: "#C7B8A5", fontSize: 11 }} />
+              <YAxis tick={{ fill: "#C7B8A5", fontSize: 11 }} />
               <Tooltip
-                cursor={{ fill: "rgba(250, 204, 21, 0.08)" }}
+                cursor={{ fill: "rgba(234, 88, 12, 0.12)" }}
                 contentStyle={{
-                  backgroundColor: "#12151B",
-                  border: "1px solid #2A3240",
-                  borderRadius: "8px",
+                  backgroundColor: "#17120E",
+                  border: "1px solid #F5C451",
+                  borderRadius: "10px",
                   fontSize: "12px",
-                  color: "#F8FAFC",
+                  color: "#FAF4EB",
                 }}
               />
-              <Bar dataKey="value" fill="#FACC15" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="value" fill={`url(#${gradId})`} radius={[7, 7, 2, 2]} />
             </BarChart>
           )}
         </ResponsiveContainer>
