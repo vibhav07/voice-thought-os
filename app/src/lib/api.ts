@@ -1,4 +1,4 @@
-import type { Thought } from "../types";
+import type { LifeProfile, Thought } from "../types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || "";
 
@@ -37,7 +37,12 @@ export async function fetchDemoSamples(): Promise<{
 
 export async function routeTranscript(
   transcript: string,
-  options: { demoMode: boolean; source_url?: string }
+  options: {
+    demoMode: boolean;
+    source_url?: string;
+    user_profile?: LifeProfile;
+    existing_projects?: string[];
+  }
 ): Promise<Thought> {
   const res = await fetch(`${API_BASE}/api/route`, {
     method: "POST",
@@ -47,6 +52,8 @@ export async function routeTranscript(
       demoMode: options.demoMode,
       provider: options.demoMode ? "demo" : "auto",
       source_url: options.source_url,
+      user_profile: options.user_profile,
+      existing_projects: options.existing_projects || [],
     }),
   });
   if (!res.ok) {

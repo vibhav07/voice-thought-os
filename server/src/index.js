@@ -50,6 +50,8 @@ app.post("/api/route", async (req, res) => {
       provider: parsed.data.provider,
       source_url: parsed.data.source_url,
       source_title: parsed.data.source_title,
+      user_profile: parsed.data.user_profile,
+      existing_projects: parsed.data.existing_projects,
     });
     return res.json(result);
   } catch (err) {

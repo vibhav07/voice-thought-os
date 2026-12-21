@@ -3,10 +3,22 @@ import { ThoughtRouteSchema } from "./schema.js";
 const SYSTEM_PROMPT = `You are the voice-thought-os Intent Router. Convert a messy spoken transcript into STRICT JSON matching this exact schema (no markdown fences, no commentary):
 {
   "intent": "idea" | "reminder" | "note" | "chart" | "spec",
+  "domain": "work" | "personal",
+  "project_name": "Clean Title Case Project Name (reuse an existing project if closely related)",
   "title": "concise 3-9 word title",
   "project_tag": "lowercase-kebab-tag",
   "summary": "clear 1-2 sentence synthesis",
   "action_items": ["concrete next step"],
+  "micro_tasks": [
+    {
+      "id": "unique-short-id",
+      "title": "actionable 15 or 30 min Pomodoro step",
+      "duration_min": 15 or 30,
+      "energy": "low" | "medium" | "high",
+      "done": false
+    }
+  ],
+  "related_tags": ["short-tag"],
   "due_date": "extracted natural date string or null",
   "mermaid_or_chart_data": null | {
     "type": "bar" | "line" | "pie" | "mermaid" | "table",
@@ -59,21 +71,81 @@ function extractDueDate(text) {
 }
 
 function inferProjectTag(lower) {
-  if (/roadmap|q[1-4]|okr|strategy|sprint/.test(lower)) return "q1-roadmap";
+  if (/visa|passport|ds-160|biometric|embassy|immigration/.test(lower)) return "us-visa";
+  if (/read|book|chapter|blog|article|paper|podcast|learn|course/.test(lower)) return "reading-list";
+  if (/roadmap|q[1-4]|okr|strategy|sprint|launch/.test(lower)) return "q1-roadmap";
   if (/chrome|extension|manifest|popup|browser/.test(lower)) return "chrome-ext";
   if (/design|ui|ux|palette|tailwind|dark mode|figma|mobile/.test(lower)) return "design-system";
   if (/eval|latency|benchmark|p95|p50|accuracy|token|cost/.test(lower)) return "perf-evals";
   if (/ollama|docker|deploy|domain|ssl|ci\/cd|github|server|infra/.test(lower)) return "infra-ops";
-  if (/google|workspace|calendar|docs|tasks|oauth|apps script|webhook/.test(lower)) return "workspace-sync";
-  if (/funnel|growth|retention|users|pricing|revenue|mrR|marketing|launch|linkedin/.test(lower))
+  if (/google|workspace|calendar|outlook|docs|tasks|oauth|apps script|webhook/.test(lower)) return "workspace-sync";
+  if (/funnel|growth|retention|users|pricing|revenue|mrr|marketing|linkedin/.test(lower))
     return "growth-analytics";
   if (/meeting|sync|standup|1:1|retro|client|interview/.test(lower)) return "team-notes";
   if (/architecture|pipeline|diagram|workflow|schema|api/.test(lower)) return "architecture";
   return "general";
 }
 
+function inferDomain(lower, userProfile) {
+  const workCues = /\b(roadmap|q[1-4]|okr|sprint|meeting|sync|standup|1:1|client|team|outlook|manager|stakeholder|launch|funnel|revenue|mrr|api|spec|prd|architecture|latency|eval|deck|slides|budget|finance|work|office|portal|backend|frontend|repo|github|deploy|design)\b/i;
+  const personalCues = /\b(visa|passport|ds-160|personal|home|grocery|buy |gym|workout|health|doctor|family|mom|dad|trip|vacation|flight|read |book|chapter|hobby|guitar|basketball|domain|rent|bill|driving|commute|car)\b/i;
+
+  if (userProfile?.personal_focus && lower.includes(userProfile.personal_focus.toLowerCase().split(" ")[0])) {
+    return "personal";
+  }
+  const isWork = workCues.test(lower);
+  const isPersonal = personalCues.test(lower);
+  if (isPersonal && !/\b(client|team|outlook|office|roadmap|sprint|launch)\b/i.test(lower)) return "personal";
+  if (isWork) return "work";
+  return "personal";
+}
+
+function inferProjectName(lower, existingProjects = []) {
+  // Check exact/fuzzy reuse against existing projects first
+  const rules = [
+    { match: /visa|passport|ds-160|biometric|embassy/, name: "US Visa Application" },
+    { match: /read|book|chapter|blog|article|paper|learn|course/, name: "Reading & Learning" },
+    { match: /roadmap|q[1-4]|okr|launch|funnel|growth|pricing|deck|slides|design/, name: "Q1 Product Roadmap" },
+    { match: /eval|latency|benchmark|architecture|pipeline|workflow|api|schema|diagram/, name: "Architecture & Evals" },
+    { match: /idea|what if|digest|driving|commute|voice-thought-os|thoughtos|extension|chrome/, name: "ThoughtOS Product Ideas" },
+    { match: /domain|ssl|ollama|renew|bill|gym|health|grocery|buy /, name: "Personal Ops & Admin" },
+    { match: /outlook|calendar|google|sync|meeting|sync with|standup/, name: "Work Coordination" },
+  ];
+
+  for (const r of rules) {
+    if (r.match.test(lower)) {
+      const existing = existingProjects.find(
+        (p) => p.toLowerCase() === r.name.toLowerCase()
+      );
+      return existing || r.name;
+    }
+  }
+  return existingProjects[0] || "General Inbox";
+}
+
+function extractRelatedTags(lower) {
+  const catalog = [
+    ["travel", /visa|passport|flight|trip|embassy/],
+    ["documents", /ds-160|passport|bank|statement|form|pdf|confirm/],
+    ["admin", /renew|domain|portal|bill|pay|submit|admin/],
+    ["reading", /read|book|chapter|blog|article|paper/],
+    ["learning", /learn|course|study|notes|rehearse|prep/],
+    ["metrics", /chart|funnel|latency|cost|ms|percent|users|growth/],
+    ["evals", /eval|benchmark|accuracy|golden|threshold|p95/],
+    ["architecture", /api|schema|pipeline|workflow|diagram|mermaid|backend/],
+    ["ai-product", /llm|gemini|ollama|prompt|voice|digest|ai/],
+    ["calendar", /calendar|outlook|schedule|invite|slot|tomorrow|monday|thursday|friday/],
+    ["audio", /mic|speech|audio|voice|driving|commute/],
+    ["design", /design|ui|ux|mobile|apple|layout/],
+  ];
+  const tags = [];
+  for (const [tag, re] of catalog) {
+    if (re.test(lower)) tags.push(tag);
+  }
+  return tags.slice(0, 4);
+}
+
 function extractNumericPairs(text) {
-  // Pattern 1: "Label 42" or "Label: 42" or "Label was 42"
   const pairs = [];
   const regex = /([A-Za-z][A-Za-z0-9\s\-/]{1,22}?)(?:\s*[:=-]|\s+was|\s+is|\s+dropped\s+to|\s+at)?\s+(\$?\d+(?:\.\d+)?)\s*(?:%|ms|dollars|users|k|m|hrs|hours|mins|pts|tasks)?(?=[,.;\n]|\s+and\s|$)/gi;
   let m;
@@ -123,7 +195,7 @@ function extractMermaidFlow(text) {
 function makeTitle(text, intent) {
   const stripped = text
     .replace(/^(?:uh+|um+|okay+|so+|hey+|oh+|wait,?\s*)+/i, "")
-    .replace(/^(?:remind me to|don't forget to|please|can you|i need to|we should|idea:|quick idea[^:]*:|meeting note[^:]*:|project spec[^:]*:|plot a (?:bar|line|pie) chart (?:of|comparing)|show a (?:bar|line|pie) chart of|draw a (?:workflow|flowchart|diagram) (?:for|of)|create a table of)\s*/i, "")
+    .replace(/^(?:remind me to|don't forget to|please|can you|i need to|we should|idea:|quick idea[^:]*:|meeting note[^:]*:|project spec[^:]*:|plot a (?:bar|line|pie) chart (?:of|comparing)|show a (?:bar|line|pie) chart of|draw a (?:workflow|flowchart|diagram) (?:for|of)|create a table of|want to read)\s*/i, "")
     .replace(/[.!?]+$/, "")
     .trim();
   const words = stripped.split(/\s+/).filter(Boolean).slice(0, 7);
@@ -139,19 +211,19 @@ function extractActionItems(text, intent, dueDate) {
   const items = [];
   const clauses = text
     .replace(/^(?:uh+|um+|okay+|so+|hey+|oh+|wait,?\s*)+/i, "")
-    .split(/\s+and\s+(?:also\s+)?|\.\s+|;\s+/i)
+    .split(/\s+and\s+(?:also\s+)?|,\s*|\.\s+|;\s+|—\s*/i)
     .map((c) => c.trim().replace(/[.!?]+$/, ""))
     .filter((c) => c.length > 8 && c.length < 110);
 
   if (intent === "reminder") {
     for (const c of clauses.slice(0, 3)) {
-      const cleaned = c.replace(/^(?:remind me to|don't forget to|remember to|need to|gotta|make sure to)\s+/i, "").trim();
+      const cleaned = c.replace(/^(?:remind me to|don't forget to|remember to|need to|i need to|gotta|make sure to)\s+/i, "").trim();
       if (cleaned.length > 5) items.push(cleaned[0].toUpperCase() + cleaned.slice(1));
     }
     if (items.length === 0 && dueDate) items.push(`Follow up (${dueDate})`);
   } else if (intent === "note" || intent === "spec") {
     const actionable = clauses.filter((c) =>
-      /\b(need|should|will|must|agreed|follow up|add|build|update|ship|test|defer|document|define|include|create|fix)\b/i.test(c)
+      /\b(need|should|will|must|agreed|follow up|add|build|update|ship|test|defer|document|define|include|create|fix|read|take notes)\b/i.test(c)
     );
     for (const c of actionable.slice(0, 3)) {
       items.push(c[0].toUpperCase() + c.slice(1));
@@ -164,18 +236,42 @@ function extractActionItems(text, intent, dueDate) {
   return items.slice(0, 4);
 }
 
+function buildMicroTasks(actionItems, intent, title, defaultSprint = 15) {
+  const prefix = `mt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  const source = actionItems.length > 0 ? actionItems : [`Focus block: ${title}`];
+  return source.slice(0, 4).map((item, idx) => {
+    const lower = item.toLowerCase();
+    const needsDeep = /\b(build|write|draft|design|rehearse|form|ds-160|audit|analyze|compare|spec|read|implement|prototype)\b/.test(lower);
+    const duration_min = needsDeep || defaultSprint === 30 ? 30 : 15;
+    const energy = /\b(build|design|rehearse|ds-160|audit|analyze|implement|prototype)\b/.test(lower)
+      ? "high"
+      : /\b(draft|review|read|prepare|schedule|notes|explore|validate)\b/.test(lower)
+        ? "medium"
+        : "low";
+    return {
+      id: `${prefix}-${idx + 1}`,
+      title: item,
+      duration_min,
+      energy: intent === "idea" && energy === "low" ? "medium" : energy,
+      done: false,
+    };
+  });
+}
+
 export function deterministicMockRoute(transcript, context = {}) {
   const text = String(transcript || "").trim();
   const lower = text.toLowerCase();
   const dueDate = extractDueDate(text);
   const projectTag = inferProjectTag(lower);
+  const domain = inferDomain(lower, context.user_profile);
+  const projectName = inferProjectName(lower, context.existing_projects || []);
+  const relatedTags = extractRelatedTags(lower);
 
-  // Score each intent carefully so messy/multi-intent utterances classify accurately
   const hasMermaidCue = /\b(flowchart|workflow diagram|mermaid|architecture diagram|state diagram|draw a (?:diagram|flow|flowchart)|sequence diagram|pipeline diagram)\b/i.test(lower);
   const hasChartCue = /\b(bar chart|line chart|pie chart|plot|graph|chart|histogram|funnel|breakdown|table comparing|structured table|metrics table|create a table|make a table|visualize|comparison table)\b/i.test(lower);
   const hasSpecCue = /\b(project spec|technical spec|prd|specification|requirements|api contract|mvp scope|acceptance criteria|v1 spec|architecture spec)\b/i.test(lower);
   const hasNoteCue = /\b(meeting note|notes? from|sync with|standup|1:1|retro|debrief|call with|interview note|client call|summary of our|agreed on|action items from)\b/i.test(lower);
-  const hasReminderCue = /\b(remind me|don't forget|remember to|schedule|book a|calendar|todo|to-do|follow up with|ping|send .* by|submit .* by|renew|buy |pick up|deadline|due |gotta call|need to send|need to submit|need to reply|email .* tomorrow|call .* tomorrow)\b/i.test(lower);
+  const hasReminderCue = /\b(remind me|don't forget|remember to|schedule|book a|calendar|todo|to-do|follow up with|ping|send .* by|submit .* by|renew|buy |pick up|deadline|due |gotta call|need to send|need to submit|need to reply|email .* tomorrow|call .* tomorrow|need to prepare|file for)\b/i.test(lower);
   const hasIdeaCue = /\b(idea|what if|crazy thought|brainstorm|concept|would be cool|feature pitch|thought while|hypothesis|experiment|maybe we should build|how about)\b/i.test(lower);
 
   let intent = "idea";
@@ -235,7 +331,7 @@ export function deterministicMockRoute(transcript, context = {}) {
   } else if (hasNoteCue) {
     intent = "note";
     confidence = 0.92;
-  } else if (hasReminderCue || (dueDate && /\b(send|call|email|submit|review|finish|pay|renew|book|ping|ship|publish|buy|check|test)\b/i.test(lower))) {
+  } else if (hasReminderCue || (dueDate && /\b(send|call|email|submit|review|finish|pay|renew|book|ping|ship|publish|buy|check|test|prepare|print)\b/i.test(lower))) {
     intent = "reminder";
     confidence = dueDate ? 0.95 : 0.88;
   } else if (hasIdeaCue) {
@@ -249,22 +345,30 @@ export function deterministicMockRoute(transcript, context = {}) {
     confidence = 0.72;
   }
 
-  // Slight deterministic variance if ambiguous multi-intent
   if (hasReminderCue && hasIdeaCue) {
     confidence = Math.min(confidence, 0.74);
   }
 
   const title = makeTitle(text, intent);
-  const summary =
-    text.length > 180 ? `${text.slice(0, 177).trim()}...` : text;
+  const summary = text.length > 180 ? `${text.slice(0, 177).trim()}...` : text;
   const actionItems = extractActionItems(text, intent, dueDate);
+  const microTasks = buildMicroTasks(
+    actionItems,
+    intent,
+    title,
+    context.user_profile?.default_sprint_min || 15
+  );
 
   const candidate = {
     intent,
+    domain,
+    project_name: projectName,
     title,
     project_tag: projectTag,
     summary,
     action_items: actionItems,
+    micro_tasks: microTasks,
+    related_tags: relatedTags,
     due_date: dueDate,
     mermaid_or_chart_data: mermaidOrChart,
     confidence: Number(confidence.toFixed(2)),
@@ -286,7 +390,13 @@ async function routeWithGemini(transcript, context = {}) {
 
   const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const prompt = `${SYSTEM_PROMPT}\n\nContext URL: ${context.source_url || "none"}\nTranscript:\n${transcript}`;
+  const profileBlock = context.user_profile
+    ? `\nUser Life Profile: ${JSON.stringify(context.user_profile)}`
+    : "";
+  const projectsBlock = context.existing_projects?.length
+    ? `\nExisting Projects (reuse if matching): ${context.existing_projects.join(", ")}`
+    : "";
+  const prompt = `${SYSTEM_PROMPT}${profileBlock}${projectsBlock}\nContext URL: ${context.source_url || "none"}\nTranscript:\n${transcript}`;
 
   const response = await fetch(url, {
     method: "POST",
@@ -354,6 +464,8 @@ export async function routeThought(transcript, options = {}) {
   const context = {
     source_url: options.source_url,
     source_title: options.source_title,
+    user_profile: options.user_profile,
+    existing_projects: options.existing_projects || [],
   };
 
   const envDemo = process.env.DEMO_MODE !== "false";
@@ -368,7 +480,7 @@ export async function routeThought(transcript, options = {}) {
   } else if (options.provider === "gemini" || (options.provider === "auto" && hasGeminiKey)) {
     try {
       result = await routeWithGemini(transcript, context);
-    } catch (err) {
+    } catch {
       fallbackUsed = true;
       try {
         result = await routeWithOllama(transcript, context);

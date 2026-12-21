@@ -66,10 +66,30 @@ async function main() {
   }
 
   // Screenshot 2: Auto-generated charts & Mermaid workflow (scroll so full charts are visible)
-  await page.evaluate(() => window.scrollTo(0, 420));
+  await page.evaluate(() => window.scrollTo(0, 460));
   await page.waitForTimeout(300);
   await page.screenshot({
     path: path.join(OUT_DIR, "02-chart-rendering.png"),
+    fullPage: false,
+  });
+
+  // Switch to Unified Graph tab & capture screenshot
+  await page.click('[data-testid="nav-graph"]');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: path.join(OUT_DIR, "04-unified-graph.png"),
+    fullPage: false,
+  });
+
+  // Switch to Roll Dice tab, roll once, and capture screenshot
+  await page.click('[data-testid="nav-dice"]');
+  await page.waitForTimeout(400);
+  const rollBtn = page.getByRole("button", { name: /Roll the Dice/i });
+  await rollBtn.click();
+  await page.waitForTimeout(900);
+  await page.screenshot({
+    path: path.join(OUT_DIR, "05-dice-pomodoro.png"),
     fullPage: false,
   });
 

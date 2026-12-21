@@ -93,3 +93,22 @@ test("serializeThoughtToMarkdown emits YAML frontmatter, checkboxes, and mermaid
   assert.match(md, /```mermaid/);
   assert.equal(buildMarkdownFilename(thought), "2026-12-21-architecture-voice-routing-flow.md");
 });
+
+test("deterministicMockRoute classifies domain, auto-creates project, and generates 15/30m micro-tasks", () => {
+  const visa = deterministicMockRoute(
+    "I need to file for my US visa renewal — raise the request on the portal and gather passport docs",
+    { existing_projects: ["US Visa Application", "Q1 Product Roadmap"] }
+  );
+  ThoughtRouteSchema.parse(visa);
+  assert.equal(visa.domain, "personal");
+  assert.equal(visa.project_name, "US Visa Application");
+  assert.ok(visa.micro_tasks.length >= 2);
+  assert.ok(visa.micro_tasks.every((t) => t.duration_min === 15 || t.duration_min === 30));
+
+  const work = deterministicMockRoute(
+    "Remind me to send the Q1 launch update to my work team tomorrow morning and schedule a review on Outlook"
+  );
+  ThoughtRouteSchema.parse(work);
+  assert.equal(work.domain, "work");
+  assert.ok(work.micro_tasks.length >= 1);
+});

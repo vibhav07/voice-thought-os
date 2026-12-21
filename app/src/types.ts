@@ -1,4 +1,15 @@
 export type IntentType = "idea" | "reminder" | "note" | "chart" | "spec";
+export type DomainType = "work" | "personal";
+export type EnergyLevel = "low" | "medium" | "high";
+export type AppTab = "inbox" | "graph" | "dice";
+
+export interface MicroTask {
+  id: string;
+  title: string;
+  duration_min: 15 | 30;
+  energy: EnergyLevel;
+  done: boolean;
+}
 
 export interface ChartDataPoint {
   label: string;
@@ -21,10 +32,14 @@ export interface Thought {
   id: string;
   created_at: string;
   intent: IntentType;
+  domain?: DomainType;
+  project_name?: string;
   title: string;
   project_tag: string;
   summary: string;
   action_items: string[];
+  micro_tasks?: MicroTask[];
+  related_tags?: string[];
   checked_items?: number[];
   due_date: string | null;
   mermaid_or_chart_data: MermaidOrChartData | null;
@@ -35,4 +50,37 @@ export interface Thought {
   source_url?: string | null;
   source_title?: string | null;
   synced_google?: boolean;
+}
+
+export interface LifeProfile {
+  primary_role: string;
+  personal_focus: string;
+  peak_energy_window: string;
+  default_sprint_min: 15 | 30;
+  focus_blocker: string;
+}
+
+export interface UserPreferences {
+  id: "default";
+  work_start: string;
+  work_end: string;
+  off_time_note: string;
+  blocked_times: string;
+  google_email: string;
+  outlook_email: string;
+  daily_capture_goal: number;
+  daily_focus_goal_min: number;
+  daily_shipped_goal: number;
+  life_profile: LifeProfile;
+  calibrated: boolean;
+}
+
+export interface GamificationStats {
+  id: "default";
+  last_active_date: string;
+  streak_days: number;
+  xp: number;
+  today_captures: number;
+  today_focus_min: number;
+  today_shipped: number;
 }

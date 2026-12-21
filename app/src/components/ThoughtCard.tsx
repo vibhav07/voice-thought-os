@@ -9,6 +9,7 @@ import {
   Trash2,
   Calendar,
   AlertCircle,
+  Play,
 } from "lucide-react";
 import type { IntentType, Thought } from "../types";
 import { ChartRenderer } from "./ChartRenderer";
@@ -20,6 +21,9 @@ interface ThoughtCardProps {
   onDelete: (id: string) => void;
   onExportMarkdown: (thought: Thought) => void;
   onPushGoogle: (thought: Thought) => void;
+  onDownloadIcs: (thought: Thought) => void;
+  onToggleMicroTask: (thoughtId: string, taskId: string) => void;
+  onStartSprint: (thought: Thought, taskId?: string) => void;
 }
 
 const INTENT_META: Record<IntentType, { label: string; dot: string }> = {
@@ -31,7 +35,16 @@ const INTENT_META: Record<IntentType, { label: string; dot: string }> = {
 };
 
 export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function ThoughtCard(
-  { thought, onUpdate, onDelete, onExportMarkdown, onPushGoogle },
+  {
+    thought,
+    onUpdate,
+    onDelete,
+    onExportMarkdown,
+    onPushGoogle,
+    onDownloadIcs,
+    onToggleMicroTask,
+    onStartSprint,
+  },
   ref
 ) {
   const [editing, setEditing] = useState(false);
@@ -41,8 +54,10 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
   const [draftIntent, setDraftIntent] = useState<IntentType>(thought.intent);
 
   const meta = INTENT_META[thought.intent] || INTENT_META.idea;
+  const isWork = thought.domain === "work";
   const lowConfidence = thought.confidence < 0.75;
   const confPct = Math.round(thought.confidence * 100);
+  const microTasks = thought.micro_tasks || [];
 
   const toggleCheck = (idx: number) => {
     const existing = new Set(thought.checked_items || []);
@@ -78,19 +93,36 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
       data-intent={thought.intent}
       className="apple-card flex flex-col rounded-[24px] p-6 sm:p-7 transition-shadow duration-300"
     >
-      {/* Metadata row */}
+      {/* Metadata row: Work/Personal color dot + Auto-Project + Intent */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary">
-            <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
-            {meta.label}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+              isWork
+                ? "bg-apple-blue/[0.08] text-apple-blue"
+                : "bg-apple-purple/[0.09] text-apple-purple"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isWork ? "bg-apple-blue" : "bg-apple-purple"
+              }`}
+            />
+            {isWork ? "Work" : "Personal"}
+          </span>
+
+          <span className="font-medium text-ink-primary">
+            {thought.project_name || thought.project_tag}
           </span>
           <span className="text-ink-tertiary">·</span>
-          <span className="text-ink-secondary">{thought.project_tag}</span>
+          <span className="inline-flex items-center gap-1 text-ink-secondary">
+            <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+            {meta.label}
+          </span>
           {lowConfidence && (
             <span className="inline-flex items-center gap-1 rounded-full bg-apple-orange/10 px-2 py-0.5 text-[11px] font-medium text-[#C93400]">
               <AlertCircle className="h-3 w-3" />
-              Needs review
+              Review
             </span>
           )}
         </div>
@@ -152,7 +184,7 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
           <h3 className="text-[20px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
             {thought.title}
           </h3>
-          <p className="mt-2 text-[15px] leading-relaxed text-ink-body">
+          <p className="mt-2 text-[14.5px] leading-relaxed text-ink-body">
             {thought.summary}
           </p>
         </div>
@@ -171,8 +203,65 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
         <ChartRenderer viz={thought.mermaid_or_chart_data} />
       )}
 
-      {/* Action Items */}
-      {thought.action_items && thought.action_items.length > 0 && (
+      {/* 15m / 30m Pomodoro Micro-Tasks */}
+      {microTasks.length > 0 ? (
+        <div className="mt-5 border-t border-black/[0.05] pt-4">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-tertiary">
+              Focus Sprints
+            </span>
+            <span className="text-[11px] tabular-nums text-ink-tertiary">
+              {microTasks.filter((m) => m.done).length}/{microTasks.length} done
+            </span>
+          </div>
+          <ul className="space-y-2">
+            {microTasks.map((mt) => (
+              <li
+                key={mt.id}
+                className="group flex items-center justify-between gap-2 rounded-xl bg-subtle/60 px-3 py-2 text-[13px] transition hover:bg-subtle"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onToggleMicroTask(thought.id, mt.id)}
+                    aria-label={mt.done ? "Mark sprint incomplete" : "Complete sprint"}
+                    className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition ${
+                      mt.done
+                        ? "border-apple-green bg-apple-green text-white"
+                        : "border-black/20 bg-white hover:border-apple-blue"
+                    }`}
+                  >
+                    {mt.done && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                  </button>
+                  <span
+                    className={`truncate ${
+                      mt.done ? "line-through text-ink-tertiary" : "text-ink-primary"
+                    }`}
+                  >
+                    {mt.title}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium tabular-nums text-ink-secondary border border-black/[0.04]">
+                    {mt.duration_min}m
+                  </span>
+                  {!mt.done && (
+                    <button
+                      type="button"
+                      onClick={() => onStartSprint(thought, mt.id)}
+                      title="Start Pomodoro timer"
+                      className="rounded-full p-1 text-ink-tertiary hover:bg-white hover:text-apple-blue transition"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : thought.action_items && thought.action_items.length > 0 ? (
         <ul className="mt-5 space-y-2.5 border-t border-black/[0.05] pt-4">
           {thought.action_items.map((item, idx) => {
             const checked = thought.checked_items?.includes(idx) ?? false;
@@ -195,19 +284,27 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
             );
           })}
         </ul>
-      )}
+      ) : null}
 
       {/* Quiet Footer */}
       <div className="mt-auto pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onDownloadIcs(thought)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-black/[0.07] transition"
+            >
+              <Calendar className="h-3.5 w-3.5 text-apple-blue" strokeWidth={2} />
+              Invite .ics
+            </button>
             <button
               type="button"
               onClick={() => onExportMarkdown(thought)}
               className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-black/[0.07] transition"
             >
               <Download className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={2} />
-              Markdown
+              .md
             </button>
             <button
               type="button"
@@ -224,7 +321,7 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
                 }`}
                 strokeWidth={2}
               />
-              {thought.synced_google ? "Synced" : "Google Sync"}
+              {thought.synced_google ? "Synced" : "Google"}
             </button>
           </div>
 
