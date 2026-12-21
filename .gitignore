@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Build artifacts
+dist/
+**/dist/
+build/
+**/build/
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Test / Playwright caches
+test-results/
+playwright-report/

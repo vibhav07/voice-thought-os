@@ -1,0 +1,202 @@
+[
+  {
+    "id": "eval-01",
+    "transcript": "Remind me to send the Q1 product roadmap slides to Sarah next Thursday at 3 PM.",
+    "expected_intent": "reminder",
+    "expected_has_chart": false,
+    "expected_has_due_date": true,
+    "notes": "Clear reminder with named relative date & time"
+  },
+  {
+    "id": "eval-02",
+    "transcript": "Uh don't forget to renew the personal SSL domain tomorrow morning before lunch.",
+    "expected_intent": "reminder",
+    "expected_has_chart": false,
+    "expected_has_due_date": true,
+    "notes": "Filler words + morning deadline"
+  },
+  {
+    "id": "eval-03",
+    "transcript": "Need to reply to Priya's email about the user research budget by Friday.",
+    "expected_intent": "reminder",
+    "expected_has_chart": false,
+    "expected_has_due_date": true,
+    "notes": "Implicit reminder without 'remind me'"
+  },
+  {
+    "id": "eval-04",
+    "transcript": "Schedule a 1:1 follow up with Arjun next Monday at 10 AM to review analytics.",
+    "expected_intent": "reminder",
+    "expected_has_chart": false,
+    "expected_has_due_date": true,
+    "notes": "Calendar scheduling intent"
+  },
+  {
+    "id": "eval-05",
+    "transcript": "Remember to buy a USB-C lavalier mic for better mobile voice capture on walks.",
+    "expected_intent": "reminder",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Errand reminder without due date"
+  },
+  {
+    "id": "eval-06",
+    "transcript": "Submit the open source grant application before end of week.",
+    "expected_intent": "reminder",
+    "expected_has_chart": false,
+    "expected_has_due_date": true,
+    "notes": "Ambiguous deadline phrase 'before end of week'"
+  },
+  {
+    "id": "eval-07",
+    "transcript": "Wait crazy idea: what if voice notes auto-detect whether you are walking or driving and generate a Sunday audio digest?",
+    "expected_intent": "idea",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Rambling product idea"
+  },
+  {
+    "id": "eval-08",
+    "transcript": "Quick idea while walking: add cmd+shift+v keyboard shortcut to dump thoughts straight from any browser tab.",
+    "expected_intent": "idea",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "UX feature idea"
+  },
+  {
+    "id": "eval-09",
+    "transcript": "Brainstorm concept for monetization: keep personal vault free forever and charge small teams for encrypted shared thought rooms.",
+    "expected_intent": "idea",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Business model brainstorm"
+  },
+  {
+    "id": "eval-10",
+    "transcript": "What if we used Whisper Tiny WASM right inside the browser worker for offline audio file transcription?",
+    "expected_intent": "idea",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Technical architecture idea"
+  },
+  {
+    "id": "eval-11",
+    "transcript": "Hypothesis: cutting onboarding from 4 screens to 1-tap Demo Mode will double first-session voice captures.",
+    "expected_intent": "idea",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Growth experiment idea"
+  },
+  {
+    "id": "eval-12",
+    "transcript": "Meeting note from design sync with Maya: agreed on dark charcoal UI with yellow CTA and deferred multi-user spaces to v2.",
+    "expected_intent": "note",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Classic meeting note with decision"
+  },
+  {
+    "id": "eval-13",
+    "transcript": "Notes from user interview with Elena: she forgets 70% of walking thoughts because opening Notion takes too many taps.",
+    "expected_intent": "note",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "User research note containing a percentage (should NOT misroute as chart)"
+  },
+  {
+    "id": "eval-14",
+    "transcript": "Standup debrief: backend proxy is green, Chrome extension needs offline fallback, and eval harness runs tomorrow.",
+    "expected_intent": "note",
+    "expected_has_chart": false,
+    "expected_has_due_date": true,
+    "notes": "Multi-intent standup note"
+  },
+  {
+    "id": "eval-15",
+    "transcript": "Call with mentor Sam: focus portfolio pitch on AI eval methodology, latency trade-offs, and honest zero-cost constraints.",
+    "expected_intent": "note",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "1:1 call summary note"
+  },
+  {
+    "id": "eval-16",
+    "transcript": "Client call summary: legal team requires local-only Markdown export with zero third-party audio storage.",
+    "expected_intent": "note",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Compliance constraint captured in note"
+  },
+  {
+    "id": "eval-17",
+    "transcript": "Plot a bar chart of our weekly funnel: Impressions 420, Visits 185, Installs 94, First Capture 62, Retained 38.",
+    "expected_intent": "chart",
+    "expected_has_chart": true,
+    "expected_has_due_date": false,
+    "notes": "Explicit bar chart with 5 numeric pairs"
+  },
+  {
+    "id": "eval-18",
+    "transcript": "Show a line chart of P95 latency across sprints: Sprint 1 was 1850 ms, Sprint 2 was 1120 ms, Sprint 3 was 640 ms, Sprint 4 was 310 ms.",
+    "expected_intent": "chart",
+    "expected_has_chart": true,
+    "expected_has_due_date": false,
+    "notes": "Line chart trend extraction"
+  },
+  {
+    "id": "eval-19",
+    "transcript": "Draw a workflow diagram for voice routing: Mic captures audio, Web Speech transcribes, Router scores confidence, Markdown vault stores output.",
+    "expected_intent": "chart",
+    "expected_has_chart": true,
+    "expected_has_due_date": false,
+    "notes": "Mermaid flowchart request"
+  },
+  {
+    "id": "eval-20",
+    "transcript": "Make a pie chart of my time split this week: Coding 45%, Product specs 25%, User interviews 20%, Admin 10%.",
+    "expected_intent": "chart",
+    "expected_has_chart": true,
+    "expected_has_due_date": false,
+    "notes": "Percentage breakdown pie chart"
+  },
+  {
+    "id": "eval-21",
+    "transcript": "Create a comparison table of stack costs: OpenAI API 45 dollars, Managed Postgres 25 dollars, Hosting 15 dollars, ThoughtOS 0 dollars.",
+    "expected_intent": "chart",
+    "expected_has_chart": true,
+    "expected_has_due_date": false,
+    "notes": "Structured comparison table"
+  },
+  {
+    "id": "eval-22",
+    "transcript": "Project spec for Chrome Extension v1: manifest V3 popup captures active tab URL, saves offline in storage local, exports markdown.",
+    "expected_intent": "spec",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Direct project spec"
+  },
+  {
+    "id": "eval-23",
+    "transcript": "Technical spec for confidence gate: auto-save thoughts when score is at least 0.75, otherwise route to manual review queue.",
+    "expected_intent": "spec",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "Numeric threshold in technical spec (should be spec, not chart)"
+  },
+  {
+    "id": "eval-24",
+    "transcript": "PRD acceptance criteria for mobile PWA: works offline via service worker, supports press-to-talk capture, zero console errors.",
+    "expected_intent": "spec",
+    "expected_has_chart": false,
+    "expected_has_due_date": false,
+    "notes": "PRD requirements capture"
+  },
+  {
+    "id": "eval-25",
+    "transcript": "Hey um maybe we should build a voice command that triggers calendar export, oh wait also remind me to test Ollama offline next Tuesday.",
+    "expected_intent": "reminder",
+    "expected_has_chart": false,
+    "expected_has_due_date": true,
+    "notes": "Messy multi-intent utterance (idea + reminder with date)"
+  }
+]

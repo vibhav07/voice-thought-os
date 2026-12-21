@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>voice-thought-os Capture</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>voice-thought-os</span>
+      </div>
+      <span id="statusBadge" class="badge">Ready</span>
+    </header>
+
+    <div class="context-box" id="tabContext">
+      <div class="context-label">Active Tab Context</div>
+      <div class="context-title" id="tabTitle">Loading tab…</div>
+      <div class="context-url" id="tabUrl"></div>
+    </div>
+
+    <textarea
+      id="noteInput"
+      rows="3"
+      placeholder="Speak or type a quick thought tied to this page…"
+    ></textarea>
+
+    <div class="actions">
+      <button id="micBtn" class="btn btn-secondary" type="button">Mic</button>
+      <button id="saveBtn" class="btn btn-primary" type="button">Capture &amp; Route</button>
+    </div>
+
+    <div class="list-header">
+      <span>Recent Captures (<span id="count">0</span>)</span>
+      <button id="exportBtn" class="link-btn" type="button">Export .md</button>
+    </div>
+    <ul id="recentList" class="recent-list"></ul>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "voice-thought-os Quick Capture",
+  "version": "1.0.0",
+  "description": "One-click voice/text thought capture with active tab context, local Markdown export, and optional sync to voice-thought-os.",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": ["http://localhost:3001/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Capture Thought"
+  }
+}

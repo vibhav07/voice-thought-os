@@ -1,0 +1,14 @@
+{
+  "name": "voice-thought-os",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Voice-First Idea & Thought OS — zero-friction capture, strict JSON intent routing, local Markdown vault, and optional Google Workspace sync on a $0 stack.",
+  "scripts": {
+    "dev:server": "npm --prefix server run start",
+    "dev:app": "npm --prefix app run dev",
+    "test": "npm --prefix server test",
+    "build": "npm --prefix app run build",
+    "evals": "python3 evals/run_evals.py",
+    "deck": "python3 scripts/generate_deck.py"
+  }
+}
