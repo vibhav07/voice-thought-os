@@ -1,14 +1,15 @@
 {
-  "name": "voice-thought-os",
+  "name": "ThoughtOS",
   "short_name": "ThoughtOS",
-  "description": "Zero-friction voice-first idea capture, strict JSON intent routing, and local Markdown vault.",
-  "start_url": "/",
+  "description": "Zero-friction voice-first Life & Work OS with Dopamine Cookies, Focus Rings, and local-first Markdown vault.",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#0B0D10",
-  "theme_color": "#FACC15",
+  "background_color": "#FBFBFD",
+  "theme_color": "#0071E3",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

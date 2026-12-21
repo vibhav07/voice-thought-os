@@ -1,5 +1,5 @@
-const CACHE_NAME = "voice-thought-os-v1";
-const SHELL_ASSETS = ["/", "/index.html", "/manifest.json", "/icon.svg"];
+const CACHE_NAME = "thoughtos-pwa-v2";
+const SHELL_ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -26,6 +26,6 @@ self.addEventListener("fetch", (event) => {
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => undefined);
         return res;
       })
-      .catch(() => caches.match(event.request).then((r) => r || caches.match("/")))
+      .catch(() => caches.match(event.request).then((r) => r || caches.match("./")))
   );
 });

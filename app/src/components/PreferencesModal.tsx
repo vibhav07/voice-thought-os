@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Check, Calendar, Sparkles, Clock } from "lucide-react";
+import { X, Check, Calendar, Sparkles, Clock, KeyRound } from "lucide-react";
 import type { UserPreferences } from "../types";
+import { getSavedGeminiKey, setSavedGeminiKey } from "../lib/localRouter";
 
 interface PreferencesModalProps {
   open: boolean;
@@ -20,8 +21,10 @@ export function PreferencesModal({
 }: PreferencesModalProps) {
   const [tab, setTab] = useState<"schedule" | "life">(initialTab);
   const [draft, setDraft] = useState<UserPreferences>(prefs);
+  const [geminiKey, setGeminiKey] = useState<string>(() => getSavedGeminiKey());
 
   const handleSave = () => {
+    setSavedGeminiKey(geminiKey);
     onSave({
       ...draft,
       calibrated: tab === "life" ? true : draft.calibrated,
@@ -165,6 +168,23 @@ export function PreferencesModal({
                         className="mt-1 w-full rounded-xl bg-white px-3 py-2 text-sm text-ink-primary border border-black/[0.06] focus:outline-none focus:ring-2 focus:ring-apple-blue/25"
                       />
                     </label>
+                  </div>
+
+                  <div className="rounded-2xl bg-subtle/75 p-4 space-y-2 border border-black/[0.04]">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary">
+                      <KeyRound className="h-3.5 w-3.5 text-apple-purple" />
+                      Optional: Gemini Free-Tier Key (On-Device)
+                    </div>
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      Stored strictly in your phone’s browser storage for live AI routing without a backend server. Leave blank to use the free built-in router.
+                    </p>
+                    <input
+                      type="password"
+                      value={geminiKey}
+                      onChange={(e) => setGeminiKey(e.target.value)}
+                      placeholder="AIza... (optional free Google AI Studio key)"
+                      className="w-full rounded-xl bg-white px-3 py-2 text-xs font-mono text-ink-primary border border-black/[0.06] focus:outline-none focus:ring-2 focus:ring-apple-blue/25"
+                    />
                   </div>
                 </>
               ) : (
