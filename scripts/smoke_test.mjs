@@ -93,6 +93,14 @@ async function main() {
     fullPage: false,
   });
 
+  // Switch to Structure Your Life MCQ + Voice Card Deck tab
+  await page.click('[data-testid="nav-life"]');
+  await page.waitForTimeout(450);
+  await page.screenshot({
+    path: path.join(OUT_DIR, "07-structure-life.png"),
+    fullPage: false,
+  });
+
   // Mobile phone viewport check (iPhone 14 Pro size)
   const mobilePage = await browser.newPage({
     viewport: { width: 390, height: 844 },

@@ -47,8 +47,10 @@ export const DEFAULT_GAMIFICATION: GamificationStats = {
   last_active_date: new Date().toISOString().slice(0, 10),
   streak_days: 4,
   xp: 280,
+  hp: 120,
+  cookies_completed: 1,
   today_captures: 3,
-  today_focus_min: 30,
+  today_focus_min: 15,
   today_shipped: 1,
 };
 

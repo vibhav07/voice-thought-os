@@ -1,13 +1,15 @@
 export type IntentType = "idea" | "reminder" | "note" | "chart" | "spec";
 export type DomainType = "work" | "personal";
 export type EnergyLevel = "low" | "medium" | "high";
-export type AppTab = "inbox" | "graph" | "dice";
+export type AppTab = "inbox" | "dice" | "life" | "graph";
 
 export interface MicroTask {
   id: string;
   title: string;
   duration_min: 15 | 30;
   energy: EnergyLevel;
+  hp_tier?: EnergyLevel;
+  xp?: number;
   done: boolean;
 }
 
@@ -58,6 +60,7 @@ export interface LifeProfile {
   peak_energy_window: string;
   default_sprint_min: 15 | 30;
   focus_blocker: string;
+  nudge_style?: string;
 }
 
 export interface UserPreferences {
@@ -80,6 +83,8 @@ export interface GamificationStats {
   last_active_date: string;
   streak_days: number;
   xp: number;
+  hp: number;
+  cookies_completed: number;
   today_captures: number;
   today_focus_min: number;
   today_shipped: number;

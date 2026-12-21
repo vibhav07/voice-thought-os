@@ -28,7 +28,8 @@
 | **Calendar Bridge (Google + Outlook)** | Outlook blocks third-party OAuth, so **Google Calendar acts as the hub**: generate `.ics` / Google→Outlook meeting invites sent to the user's work email so they just click *Accept* on their Outlook calendar. |
 | **Auto-Project Clustering** | Immediately auto-create & merge into existing projects with **1-click Undo** in the toast. |
 | **Life Structure Calibration** | Optional **5-question onboarding/calibration flow** (Role, Personal Focus, Peak Energy Window, Default Sprint Length, Focus Blocker) injected into router context to sharpen classification over time. |
-| **Micro-Task Breakdown** | Auto-decompose projects/goals into concrete **15-min or 30-min Pomodoro sprints** with `low` / `medium` / `high` energy levels. |
+| **Micro-Task Breakdown (Dopamine Cookies)** | Renamed from "sprint" to **Dopamine Cookie**. Complexity-based XP (`+25 XP` Low HP 15m, `+45 XP` Med HP 15m, `+90 XP` High HP 30m). New users start with **15m Low-HP cookies**; completing 2 cookies unlocks **30m High-HP cookies**. |
+| **Structure Your Life Card Deck** | Dedicated **`Life`** tab in the bottom dock — 5 interactive MCQ + custom voice input cards. Each card awards **`+20 HP`** and finishing all 5 awards a **`+50 HP` bonus**, feeding the router's `life_profile`. |
 | **Roll the Dice** | Picks a matching micro-sprint using **available time (15m/30m)**, **current energy level**, and **user schedule preferences** (Work Hours / Off Time / Blocked Times), with Re-roll support. |
 | **Gamification** | Hybrid **Apple Fitness Focus Rings** (Capture, Focus, Shipped) + **Duolingo daily streak & XP** + celebratory confetti animation on sprint completion. |
 | **Hands-Free Car Mode** | High-contrast dark Drive Mode screen with giant tap-anywhere mic and **spoken Web Speech Synthesis (TTS)** confirmations. |

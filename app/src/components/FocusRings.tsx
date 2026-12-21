@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Flame, Sparkles, Dices } from "lucide-react";
+import { Flame, Sparkles, Dices, Heart } from "lucide-react";
 import type { GamificationStats, UserPreferences } from "../types";
 
 interface FocusRingsProps {
@@ -28,14 +28,7 @@ function Ring({
 
   return (
     <g>
-      <circle
-        cx="46"
-        cy="46"
-        r={radius}
-        fill="none"
-        stroke={track}
-        strokeWidth={stroke}
-      />
+      <circle cx="46" cy="46" r={radius} fill="none" stroke={track} strokeWidth={stroke} />
       <motion.circle
         cx="46"
         cy="46"
@@ -66,10 +59,9 @@ export function FocusRings({
   const level = Math.floor(stats.xp / 250) + 1;
 
   return (
-    <div className="apple-card mx-auto mt-6 flex max-w-3xl flex-col items-center justify-between gap-5 rounded-[24px] px-5 py-4 sm:flex-row sm:px-6">
+    <div className="apple-card mx-auto mt-2 flex max-w-3xl flex-col items-center justify-between gap-4 rounded-[24px] px-5 py-4 sm:flex-row sm:px-6">
       <div className="flex items-center gap-4">
-        {/* Apple Fitness Concentric Rings */}
-        <svg viewBox="0 0 92 92" className="h-[74px] w-[74px] shrink-0" aria-label="Daily Focus Rings">
+        <svg viewBox="0 0 92 92" className="h-[72px] w-[72px] shrink-0" aria-label="Daily Focus Rings">
           <Ring
             radius={38}
             stroke={7}
@@ -111,7 +103,7 @@ export function FocusRings({
             </span>
             <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary">
               <span className="h-2 w-2 rounded-full bg-apple-blue" />
-              Shipped{" "}
+              Cookies{" "}
               <span className="tabular-nums text-ink-secondary">
                 {stats.today_shipped}/{prefs.daily_shipped_goal}
               </span>
@@ -119,13 +111,18 @@ export function FocusRings({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+            <span className="inline-flex items-center gap-1 font-semibold text-[#D70015]">
+              <Heart className="h-3.5 w-3.5 fill-current" />
+              {stats.hp} HP
+            </span>
+            <span>·</span>
             <span className="inline-flex items-center gap-1 font-semibold text-ink-primary">
               <Flame className="h-3.5 w-3.5 text-apple-orange" />
-              {stats.streak_days} day streak
+              {stats.streak_days}d streak
             </span>
             <span>·</span>
             <span className="tabular-nums">
-              Level {level} ({stats.xp} XP)
+              Lv.{level} ({stats.xp} XP)
             </span>
           </div>
         </div>
@@ -138,7 +135,7 @@ export function FocusRings({
           className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-black/[0.07] transition"
         >
           <Sparkles className="h-3.5 w-3.5 text-apple-purple" />
-          {prefs.calibrated ? "Life Profile" : "Structure Life (5 Qs)"}
+          Structure Life
         </button>
 
         <button
@@ -147,7 +144,7 @@ export function FocusRings({
           className="inline-flex items-center gap-1.5 rounded-full bg-ink-primary px-3.5 py-1.5 text-xs font-medium text-white hover:bg-ink-body transition"
         >
           <Dices className="h-3.5 w-3.5" />
-          Roll Dice
+          Cookies
         </button>
       </div>
     </div>

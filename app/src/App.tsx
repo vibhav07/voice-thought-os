@@ -10,6 +10,7 @@ import {
   Mic,
   Timer,
   Network,
+  Sparkles,
 } from "lucide-react";
 import {
   db,
@@ -22,6 +23,7 @@ import type {
   AppTab,
   GamificationStats,
   IntentType,
+  LifeProfile,
   Thought,
   UserPreferences,
 } from "./types";
@@ -33,11 +35,13 @@ import {
 } from "./lib/api";
 import { exportAllThoughtsBundle, exportThoughtMarkdown } from "./lib/markdown";
 import { downloadCalendarInvite } from "./lib/ics";
+import { getCookieMeta, UNLOCK_30M_THRESHOLD } from "./lib/cookie";
 import { VoiceCapture } from "./components/VoiceCapture";
 import { FocusRings } from "./components/FocusRings";
 import { ThoughtCard } from "./components/ThoughtCard";
 import { ThoughtGraph } from "./components/ThoughtGraph";
 import { DicePomodoro } from "./components/DicePomodoro";
+import { StructureLifeDeck } from "./components/StructureLifeDeck";
 import { PreferencesModal } from "./components/PreferencesModal";
 import { DriveMode } from "./components/DriveMode";
 
@@ -52,7 +56,8 @@ const INTENT_FILTERS: { id: "all" | IntentType; label: string }[] = [
 
 const DOCK_TABS: { id: AppTab; label: string; icon: typeof Mic }[] = [
   { id: "inbox", label: "Capture", icon: Mic },
-  { id: "dice", label: "Focus", icon: Timer },
+  { id: "dice", label: "Cookies", icon: Timer },
+  { id: "life", label: "Life", icon: Sparkles },
   { id: "graph", label: "Graph", icon: Network },
 ];
 
@@ -82,7 +87,7 @@ export default function App() {
     setToast({ msg, undoId });
     window.setTimeout(() => {
       setToast((curr) => (curr?.msg === msg ? null : curr));
-    }, undoId ? 5200 : 3000);
+    }, undoId ? 5200 : 3200);
   };
 
   useEffect(() => {
@@ -103,7 +108,17 @@ export default function App() {
 
       const storedStats = await db.gamification.get("default");
       if (storedStats) {
-        if (mounted) setStats(storedStats);
+        const merged: GamificationStats = {
+          ...DEFAULT_GAMIFICATION,
+          ...storedStats,
+          hp: typeof storedStats.hp === "number" ? storedStats.hp : DEFAULT_GAMIFICATION.hp,
+          cookies_completed:
+            typeof storedStats.cookies_completed === "number"
+              ? storedStats.cookies_completed
+              : DEFAULT_GAMIFICATION.cookies_completed,
+        };
+        if (mounted) setStats(merged);
+        await db.gamification.put(merged);
       } else {
         await db.gamification.put(DEFAULT_GAMIFICATION);
       }
@@ -143,18 +158,24 @@ export default function App() {
 
   const bumpStats = async (
     patch: Partial<
-      Pick<GamificationStats, "today_captures" | "today_focus_min" | "today_shipped" | "xp">
+      Pick<
+        GamificationStats,
+        "today_captures" | "today_focus_min" | "today_shipped" | "xp" | "hp" | "cookies_completed"
+      >
     >
-  ) => {
+  ): Promise<GamificationStats> => {
     const next: GamificationStats = {
       ...stats,
       today_captures: stats.today_captures + (patch.today_captures || 0),
       today_focus_min: stats.today_focus_min + (patch.today_focus_min || 0),
       today_shipped: stats.today_shipped + (patch.today_shipped || 0),
       xp: stats.xp + (patch.xp || 0),
+      hp: stats.hp + (patch.hp || 0),
+      cookies_completed: stats.cookies_completed + (patch.cookies_completed || 0),
     };
     setStats(next);
     await db.gamification.put(next);
+    return next;
   };
 
   const handleCapture = async (transcript: string): Promise<Thought | null> => {
@@ -168,7 +189,7 @@ export default function App() {
       const mergedInto = existingProjects.includes(routed.project_name || "");
       await db.thoughts.put(routed);
       setThoughts((prev) => [routed, ...prev]);
-      await bumpStats({ today_captures: 1, xp: 15 });
+      await bumpStats({ today_captures: 1, xp: 15, hp: 5 });
       const domainLabel = routed.domain === "work" ? "Work" : "Personal";
       showToast(
         `${mergedInto ? "Merged into" : "Created"} ${domainLabel} · ${
@@ -193,7 +214,9 @@ export default function App() {
             id: `mt-local-${Date.now()}`,
             title: transcript.slice(0, 64),
             duration_min: 15,
-            energy: "medium",
+            energy: "low",
+            hp_tier: "low",
+            xp: 25,
             done: false,
           },
         ],
@@ -206,7 +229,7 @@ export default function App() {
       };
       await db.thoughts.put(localFallback);
       setThoughts((prev) => [localFallback, ...prev]);
-      await bumpStats({ today_captures: 1, xp: 10 });
+      await bumpStats({ today_captures: 1, xp: 10, hp: 5 });
       showToast("Saved offline", localFallback.id);
       return localFallback;
     } finally {
@@ -238,27 +261,46 @@ export default function App() {
     if (!target || !target.micro_tasks) return;
     let newlyDone = false;
     let duration: 15 | 30 = 15;
+    let xpGain = 25;
+    let hpGain = 10;
+
     const nextTasks = target.micro_tasks.map((mt) => {
       if (mt.id !== taskId) return mt;
       if (!mt.done) {
         newlyDone = true;
         duration = mt.duration_min;
+        const meta = getCookieMeta(mt);
+        xpGain = meta.xp;
+        hpGain = meta.hpBonus;
       }
       return { ...mt, done: !mt.done };
     });
+
     const updated = { ...target, micro_tasks: nextTasks };
     await db.thoughts.put(updated);
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     if (newlyDone) {
-      await bumpStats({ today_focus_min: duration, today_shipped: 1, xp: 35 });
-      showToast(`+${duration}m Focus · +35 XP`);
+      const next = await bumpStats({
+        today_focus_min: duration,
+        today_shipped: 1,
+        xp: xpGain,
+        hp: hpGain,
+        cookies_completed: 1,
+      });
+      if (next.cookies_completed === UNLOCK_30M_THRESHOLD) {
+        showToast("Unlocked 30m High-HP Cookies (+90 XP)");
+      } else {
+        showToast(`Cookie earned · +${xpGain} XP · +${hpGain} HP`);
+      }
     }
   };
 
-  const handleCompleteSprintFromTimer = async (
+  const handleCompleteCookieFromTimer = async (
     thoughtId: string,
     taskId: string,
-    durationMin: 15 | 30
+    durationMin: 15 | 30,
+    xp: number,
+    hpBonus: number
   ) => {
     const target = thoughts.find((t) => t.id === thoughtId);
     if (target?.micro_tasks) {
@@ -271,7 +313,41 @@ export default function App() {
       await db.thoughts.put(updated);
       setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     }
-    await bumpStats({ today_focus_min: durationMin, today_shipped: 1, xp: 50 });
+    const next = await bumpStats({
+      today_focus_min: durationMin,
+      today_shipped: 1,
+      xp,
+      hp: hpBonus,
+      cookies_completed: 1,
+    });
+    if (next.cookies_completed === UNLOCK_30M_THRESHOLD) {
+      showToast("Unlocked 30m High-HP Cookies (+90 XP)");
+    }
+  };
+
+  const handleLifeCardComplete = async (
+    field: keyof LifeProfile,
+    value: string,
+    earnedHp: number
+  ) => {
+    const nextPrefs: UserPreferences = {
+      ...prefs,
+      life_profile: {
+        ...prefs.life_profile,
+        [field]: value,
+      },
+    };
+    setPrefs(nextPrefs);
+    await db.preferences.put(nextPrefs);
+    await bumpStats({ hp: earnedHp, xp: 10 });
+  };
+
+  const handleLifeDeckFinish = async (bonusHp: number) => {
+    const nextPrefs: UserPreferences = { ...prefs, calibrated: true };
+    setPrefs(nextPrefs);
+    await db.preferences.put(nextPrefs);
+    await bumpStats({ hp: bonusHp, xp: 40 });
+    showToast(`Life map tuned · +${bonusHp} HP bonus`);
   };
 
   const handleSavePrefs = async (next: UserPreferences) => {
@@ -348,19 +424,14 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink-primary">
-      {/* Compact Native-Style App Header */}
       <header className="sticky top-0 z-30 border-b border-black/[0.05] bg-canvas/85 backdrop-blur-2xl">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
           <button
             type="button"
-            onClick={() => {
-              setPrefsTab("life");
-              setPrefsOpen(true);
-            }}
+            onClick={() => setActiveTab("life")}
             className="inline-flex items-center gap-2.5 rounded-full py-1 pr-2 hover:bg-subtle transition"
-            title="Daily Focus Rings & Life Profile"
+            title="Structure Your Life & HP"
           >
-            {/* Mini inline Focus Ring emblem */}
             <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0" aria-hidden="true">
               <circle cx="16" cy="16" r="12" fill="none" stroke="rgba(255,149,0,0.18)" strokeWidth="3.2" />
               <circle
@@ -399,12 +470,11 @@ export default function App() {
                     serverOnline ? "bg-apple-green" : "bg-ink-tertiary"
                   }`}
                 />
-                {stats.streak_days}d streak · {stats.xp} XP
+                {stats.hp} HP · {stats.xp} XP
               </div>
             </div>
           </button>
 
-          {/* Compact Right Icon Controls */}
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -422,7 +492,7 @@ export default function App() {
                 setPrefsTab("schedule");
                 setPrefsOpen(true);
               }}
-              title="Preferences & 5-Q Life Profile"
+              title="Schedule & Calendar Preferences"
               className="flex h-9 w-9 items-center justify-center rounded-full text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
             >
               <SlidersHorizontal className="h-4 w-4" />
@@ -440,7 +510,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content with bottom padding for floating iOS tab dock */}
       <main className="mx-auto max-w-5xl px-4 pb-28 sm:px-6">
         {activeTab === "inbox" && (
           <>
@@ -456,14 +525,10 @@ export default function App() {
             <FocusRings
               stats={stats}
               prefs={prefs}
-              onOpenCalibrate={() => {
-                setPrefsTab("life");
-                setPrefsOpen(true);
-              }}
+              onOpenCalibrate={() => setActiveTab("life")}
               onOpenDice={() => setActiveTab("dice")}
             />
 
-            {/* Segmented Filter Bar */}
             <div className="mt-8 mb-5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-0.5 overflow-x-auto rounded-full bg-subtle p-1 no-scrollbar">
                 {INTENT_FILTERS.map((f) => {
@@ -526,7 +591,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Thought Feed */}
             {filtered.length === 0 ? (
               <motion.div
                 key="empty-state"
@@ -553,6 +617,7 @@ export default function App() {
                       key={thought.id}
                       thought={thought}
                       index={idx}
+                      cookiesCompleted={stats.cookies_completed}
                       onUpdate={(u) => void handleUpdate(u)}
                       onDelete={(id) => void handleDelete(id)}
                       onExportMarkdown={(t) => void handleExportMarkdown(t)}
@@ -572,11 +637,24 @@ export default function App() {
           <DicePomodoro
             thoughts={thoughts}
             prefs={prefs}
+            stats={stats}
             initialPick={dicePick}
-            onCompleteSprint={(tid, mid, dur) =>
-              void handleCompleteSprintFromTimer(tid, mid, dur)
+            onCompleteCookie={(tid, mid, dur, xp, hpBonus) =>
+              void handleCompleteCookieFromTimer(tid, mid, dur, xp, hpBonus)
             }
             onDownloadIcs={handleDownloadIcs}
+          />
+        )}
+
+        {activeTab === "life" && (
+          <StructureLifeDeck
+            profile={prefs.life_profile}
+            calibrated={prefs.calibrated}
+            hp={stats.hp}
+            onCompleteCard={(field, value, earnedHp) =>
+              void handleLifeCardComplete(field, value, earnedHp)
+            }
+            onFinishDeck={(bonusHp) => void handleLifeDeckFinish(bonusHp)}
           />
         )}
 
@@ -589,7 +667,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Dynamic Island Toast (positioned cleanly above floating tab dock) */}
       <div className="pointer-events-none fixed inset-x-0 bottom-[84px] z-50 flex justify-center px-4">
         <AnimatePresence>
           {toast && (
@@ -620,10 +697,10 @@ export default function App() {
       </div>
 
       {/* Floating Frosted iOS Bottom Tab Bar */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-3">
         <nav
           aria-label="Primary app navigation"
-          className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white/85 p-1.5 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.14)] backdrop-blur-2xl"
+          className="pointer-events-auto inline-flex items-center gap-0.5 rounded-full border border-black/[0.08] bg-white/85 p-1.5 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.14)] backdrop-blur-2xl"
         >
           {DOCK_TABS.map((tab) => {
             const active = activeTab === tab.id;
@@ -637,7 +714,7 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
                 data-testid={`nav-${tab.id}`}
-                className={`relative flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold transition-colors ${
+                className={`relative flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold transition-colors sm:px-5 ${
                   active ? "text-apple-blue" : "text-ink-secondary hover:text-ink-primary"
                 }`}
               >
@@ -656,7 +733,6 @@ export default function App() {
         </nav>
       </div>
 
-      {/* Modals */}
       <PreferencesModal
         open={prefsOpen}
         initialTab={prefsTab}

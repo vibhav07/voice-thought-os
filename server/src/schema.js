@@ -9,6 +9,8 @@ export const MicroTaskSchema = z.object({
   title: z.string().min(1),
   duration_min: z.union([z.literal(15), z.literal(30)]),
   energy: z.enum(ENERGY_VALUES),
+  hp_tier: z.enum(ENERGY_VALUES).optional().default("low"),
+  xp: z.number().int().positive().optional().default(25),
   done: z.boolean().default(false),
 });
 

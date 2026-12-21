@@ -10,13 +10,16 @@ import {
   Calendar,
   AlertCircle,
   Play,
+  Lock,
 } from "lucide-react";
 import type { IntentType, Thought } from "../types";
 import { ChartRenderer } from "./ChartRenderer";
+import { getCookieMeta, is30mUnlocked } from "../lib/cookie";
 
 interface ThoughtCardProps {
   thought: Thought;
   index: number;
+  cookiesCompleted: number;
   onUpdate: (updated: Thought) => void;
   onDelete: (id: string) => void;
   onExportMarkdown: (thought: Thought) => void;
@@ -37,6 +40,7 @@ const INTENT_META: Record<IntentType, { label: string; dot: string }> = {
 export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function ThoughtCard(
   {
     thought,
+    cookiesCompleted,
     onUpdate,
     onDelete,
     onExportMarkdown,
@@ -57,7 +61,8 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
   const isWork = thought.domain === "work";
   const lowConfidence = thought.confidence < 0.75;
   const confPct = Math.round(thought.confidence * 100);
-  const microTasks = thought.micro_tasks || [];
+  const cookies = thought.micro_tasks || [];
+  const unlocked30 = is30mUnlocked(cookiesCompleted);
 
   const toggleCheck = (idx: number) => {
     const existing = new Set(thought.checked_items || []);
@@ -91,9 +96,8 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
       }}
       data-testid="thought-card"
       data-intent={thought.intent}
-      className="apple-card flex flex-col rounded-[24px] p-6 sm:p-7 transition-shadow duration-300"
+      className="apple-card flex flex-col rounded-[24px] p-6 transition-shadow duration-300"
     >
-      {/* Metadata row: Work/Personal color dot + Auto-Project + Intent */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span
@@ -129,7 +133,6 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
         <span className="text-xs tabular-nums text-ink-tertiary">{confPct}%</span>
       </div>
 
-      {/* Body / Inline Editor */}
       {editing ? (
         <div className="mt-4 space-y-3">
           <input
@@ -181,96 +184,117 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
         </div>
       ) : (
         <div className="mt-3.5">
-          <h3 className="text-[20px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
+          <h3 className="text-[19px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
             {thought.title}
           </h3>
-          <p className="mt-2 text-[14.5px] leading-relaxed text-ink-body">
+          <p className="mt-1.5 text-[14px] leading-relaxed text-ink-body">
             {thought.summary}
           </p>
         </div>
       )}
 
-      {/* Due date */}
       {thought.due_date && (
-        <div className="mt-3.5 inline-flex w-fit items-center gap-1.5 rounded-full bg-apple-red/[0.08] px-3 py-1 text-xs font-medium text-[#D70015]">
+        <div className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-apple-red/[0.08] px-3 py-1 text-xs font-medium text-[#D70015]">
           <Calendar className="h-3.5 w-3.5" />
           {thought.due_date}
         </div>
       )}
 
-      {/* Auto-rendered Chart / Mermaid */}
       {thought.mermaid_or_chart_data && (
         <ChartRenderer viz={thought.mermaid_or_chart_data} />
       )}
 
-      {/* 15m / 30m Pomodoro Micro-Tasks */}
-      {microTasks.length > 0 ? (
-        <div className="mt-5 border-t border-black/[0.05] pt-4">
-          <div className="mb-2.5 flex items-center justify-between">
+      {/* Dopamine Cookies */}
+      {cookies.length > 0 ? (
+        <div className="mt-4 border-t border-black/[0.05] pt-3.5">
+          <div className="mb-2 flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-tertiary">
-              Focus Sprints
+              Dopamine Cookies
             </span>
             <span className="text-[11px] tabular-nums text-ink-tertiary">
-              {microTasks.filter((m) => m.done).length}/{microTasks.length} done
+              {cookies.filter((m) => m.done).length}/{cookies.length} earned
             </span>
           </div>
           <ul className="space-y-2">
-            {microTasks.map((mt) => (
-              <li
-                key={mt.id}
-                className="group flex items-center justify-between gap-2 rounded-xl bg-subtle/60 px-3 py-2 text-[13px] transition hover:bg-subtle"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onToggleMicroTask(thought.id, mt.id)}
-                    aria-label={mt.done ? "Mark sprint incomplete" : "Complete sprint"}
-                    className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition ${
-                      mt.done
-                        ? "border-apple-green bg-apple-green text-white"
-                        : "border-black/20 bg-white hover:border-apple-blue"
-                    }`}
-                  >
-                    {mt.done && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
-                  </button>
-                  <span
-                    className={`truncate ${
-                      mt.done ? "line-through text-ink-tertiary" : "text-ink-primary"
-                    }`}
-                  >
-                    {mt.title}
-                  </span>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium tabular-nums text-ink-secondary border border-black/[0.04]">
-                    {mt.duration_min}m
-                  </span>
-                  {!mt.done && (
+            {cookies.map((mt) => {
+              const cm = getCookieMeta(mt);
+              const locked = mt.duration_min === 30 && !unlocked30 && !mt.done;
+              return (
+                <li
+                  key={mt.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px] transition ${
+                    locked ? "bg-subtle/40 opacity-75" : "bg-subtle/70 hover:bg-subtle"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => onStartSprint(thought, mt.id)}
-                      title="Start Pomodoro timer"
-                      className="rounded-full p-1 text-ink-tertiary hover:bg-white hover:text-apple-blue transition"
+                      disabled={locked}
+                      onClick={() => onToggleMicroTask(thought.id, mt.id)}
+                      aria-label={locked ? "Locked 30m cookie" : mt.done ? "Mark incomplete" : "Complete cookie"}
+                      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition ${
+                        locked
+                          ? "border-black/10 bg-white text-ink-tertiary"
+                          : mt.done
+                            ? "border-apple-green bg-apple-green text-white"
+                            : "border-black/20 bg-white hover:border-apple-blue"
+                      }`}
                     >
-                      <Play className="h-3 w-3 fill-current" />
+                      {locked ? (
+                        <Lock className="h-2.5 w-2.5" />
+                      ) : mt.done ? (
+                        <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                      ) : null}
                     </button>
-                  )}
-                </div>
-              </li>
-            ))}
+                    <span
+                      className={`truncate ${
+                        mt.done ? "line-through text-ink-tertiary" : "text-ink-primary"
+                      }`}
+                    >
+                      {mt.title}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                        cm.hpTier === "high"
+                          ? "bg-apple-red/10 text-[#D70015]"
+                          : cm.hpTier === "medium"
+                            ? "bg-apple-orange/12 text-[#C93400]"
+                            : "bg-apple-green/12 text-[#248A3D]"
+                      }`}
+                    >
+                      +{cm.xp} XP
+                    </span>
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium tabular-nums text-ink-secondary border border-black/[0.04]">
+                      {mt.duration_min}m
+                    </span>
+                    {!mt.done && !locked && (
+                      <button
+                        type="button"
+                        onClick={() => onStartSprint(thought, mt.id)}
+                        title="Open in Focus Timer"
+                        className="rounded-full p-1 text-ink-tertiary hover:bg-white hover:text-apple-blue transition"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : thought.action_items && thought.action_items.length > 0 ? (
-        <ul className="mt-5 space-y-2.5 border-t border-black/[0.05] pt-4">
+        <ul className="mt-4 space-y-2 border-t border-black/[0.05] pt-3.5">
           {thought.action_items.map((item, idx) => {
             const checked = thought.checked_items?.includes(idx) ?? false;
             return (
-              <li key={idx} className="flex items-start gap-2.5 text-[13.5px] leading-snug text-ink-body">
+              <li key={idx} className="flex items-start gap-2.5 text-[13px] leading-snug text-ink-body">
                 <button
                   type="button"
                   onClick={() => toggleCheck(idx)}
-                  aria-label={checked ? "Mark incomplete" : "Mark complete"}
                   className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition ${
                     checked
                       ? "border-apple-blue bg-apple-blue text-white"
@@ -286,9 +310,8 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
         </ul>
       ) : null}
 
-      {/* Quiet Footer */}
-      <div className="mt-auto pt-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-4">
+      <div className="mt-auto pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-3.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"

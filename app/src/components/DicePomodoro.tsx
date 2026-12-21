@@ -9,40 +9,49 @@ import {
   Calendar,
   Zap,
   Clock,
+  Lock,
+  Cookie,
 } from "lucide-react";
-import type { EnergyLevel, Thought, UserPreferences } from "../types";
+import type { EnergyLevel, GamificationStats, Thought, UserPreferences } from "../types";
 import { isWithinWorkHours } from "../lib/ics";
+import { getCookieMeta, is30mUnlocked, UNLOCK_30M_THRESHOLD } from "../lib/cookie";
 
 interface DicePomodoroProps {
   thoughts: Thought[];
   prefs: UserPreferences;
+  stats: GamificationStats;
   initialPick?: { thoughtId: string; taskId?: string } | null;
-  onCompleteSprint: (thoughtId: string, taskId: string, durationMin: 15 | 30) => void;
+  onCompleteCookie: (
+    thoughtId: string,
+    taskId: string,
+    durationMin: 15 | 30,
+    xp: number,
+    hpBonus: number
+  ) => void;
   onDownloadIcs: (thought: Thought, title?: string, durationMin?: number) => void;
 }
 
-interface SprintCandidate {
+interface CookieCandidate {
   thought: Thought;
   taskId: string;
   title: string;
   durationMin: 15 | 30;
   energy: EnergyLevel;
+  hpTier: EnergyLevel;
+  hpLabel: string;
+  xp: number;
+  hpBonus: number;
 }
 
 const CONFETTI_COLORS = ["#0071E3", "#34C759", "#FF9500", "#AF52DE", "#FF3B30", "#5856D6"];
 
-/**
- * Vintage mechanical split-flap digit tile (Braun / Solari inspired).
- */
 function SplitFlapDigit({ value, rolling }: { value: string; rolling: boolean }) {
   return (
     <div
       className="relative h-[68px] w-[48px] overflow-hidden rounded-[12px] bg-[#1D1D1F] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.16)] sm:h-[76px] sm:w-[54px]"
       style={{ perspective: "420px" }}
     >
-      {/* Top ambient gloss */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/[0.11] to-transparent" />
-
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.div
           key={value}
@@ -59,8 +68,6 @@ function SplitFlapDigit({ value, rolling }: { value: string; rolling: boolean })
           {value}
         </motion.div>
       </AnimatePresence>
-
-      {/* Mechanical center split-flap seam & side hinges */}
       <div className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 bg-black/75 shadow-[0_1px_0_rgba(255,255,255,0.08)]" />
       <div className="pointer-events-none absolute left-0 top-1/2 h-2.5 w-[2.5px] -translate-y-1/2 rounded-r bg-white/15" />
       <div className="pointer-events-none absolute right-0 top-1/2 h-2.5 w-[2.5px] -translate-y-1/2 rounded-l bg-white/15" />
@@ -71,40 +78,42 @@ function SplitFlapDigit({ value, rolling }: { value: string; rolling: boolean })
 export function DicePomodoro({
   thoughts,
   prefs,
+  stats,
   initialPick,
-  onCompleteSprint,
+  onCompleteCookie,
   onDownloadIcs,
 }: DicePomodoroProps) {
-  const [energy, setEnergy] = useState<EnergyLevel>("medium");
-  const [timeSlot, setTimeSlot] = useState<15 | 30>(
-    prefs.life_profile.default_sprint_min || 30
-  );
+  const unlocked30 = is30mUnlocked(stats.cookies_completed);
+  const remainingToUnlock = Math.max(0, UNLOCK_30M_THRESHOLD - stats.cookies_completed);
+
+  const [energy, setEnergy] = useState<EnergyLevel>("low");
+  const [timeSlot, setTimeSlot] = useState<15 | 30>(15);
   const [rolling, setRolling] = useState(false);
-  const [selected, setSelected] = useState<SprintCandidate | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState<number>(timeSlot * 60);
-  const [displayDigits, setDisplayDigits] = useState<string[]>([
-    String(Math.floor(timeSlot / 10)),
-    String(timeSlot % 10),
-    "0",
-    "0",
-  ]);
+  const [selected, setSelected] = useState<CookieCandidate | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(15 * 60);
+  const [displayDigits, setDisplayDigits] = useState<string[]>(["1", "5", "0", "0"]);
   const [running, setRunning] = useState(false);
-  const [celebrating, setCelebrating] = useState(false);
+  const [celebrationMsg, setCelebrationMsg] = useState<string>("");
   const scrambleRef = useRef<number | null>(null);
 
   const inWorkHours = isWithinWorkHours(prefs);
 
-  const pool = useMemo<SprintCandidate[]>(() => {
-    const items: SprintCandidate[] = [];
+  const pool = useMemo<CookieCandidate[]>(() => {
+    const items: CookieCandidate[] = [];
     for (const t of thoughts) {
       for (const mt of t.micro_tasks || []) {
         if (!mt.done) {
+          const meta = getCookieMeta(mt);
           items.push({
             thought: t,
             taskId: mt.id,
             title: mt.title,
             durationMin: mt.duration_min,
             energy: mt.energy,
+            hpTier: meta.hpTier,
+            hpLabel: meta.label,
+            xp: meta.xp,
+            hpBonus: meta.hpBonus,
           });
         }
       }
@@ -112,7 +121,11 @@ export function DicePomodoro({
     return items;
   }, [thoughts]);
 
-  // Sync split-flap digits whenever secondsLeft changes (when not scrambling)
+  const unlockedPool = useMemo(
+    () => (unlocked30 ? pool : pool.filter((c) => c.durationMin === 15)),
+    [pool, unlocked30]
+  );
+
   useEffect(() => {
     if (rolling) return;
     const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
@@ -122,7 +135,7 @@ export function DicePomodoro({
 
   useEffect(() => {
     if (!initialPick) return;
-    const match = pool.find(
+    const match = unlockedPool.find(
       (c) =>
         c.thought.id === initialPick.thoughtId &&
         (!initialPick.taskId || c.taskId === initialPick.taskId)
@@ -132,7 +145,7 @@ export function DicePomodoro({
       setSecondsLeft(match.durationMin * 60);
       setRunning(false);
     }
-  }, [initialPick, pool]);
+  }, [initialPick, unlockedPool]);
 
   useEffect(() => {
     if (!running) return;
@@ -151,22 +164,29 @@ export function DicePomodoro({
 
   useEffect(() => {
     return () => {
-      if (scrambleRef.current) window.clearInterval(scrambleRef.current);
+      if (scrambleRef.current) window.clearTimeout(scrambleRef.current);
     };
   }, []);
 
   const rollDice = () => {
-    if (pool.length === 0 || rolling) return;
+    if (unlockedPool.length === 0 || rolling) return;
     setRolling(true);
     setRunning(false);
-    setCelebrating(false);
+    setCelebrationMsg("");
 
     const energyRank: Record<EnergyLevel, number> = { low: 1, medium: 2, high: 3 };
-    let filtered = pool.filter(
-      (c) => c.durationMin <= timeSlot && energyRank[c.energy] <= energyRank[energy]
+    const effectiveMax = unlocked30 ? timeSlot : 15;
+    let filtered = unlockedPool.filter(
+      (c) => c.durationMin <= effectiveMax && energyRank[c.energy] <= energyRank[energy]
     );
-    if (filtered.length === 0) filtered = pool.filter((c) => c.durationMin <= timeSlot);
-    if (filtered.length === 0) filtered = pool;
+    if (filtered.length === 0) filtered = unlockedPool.filter((c) => c.durationMin <= effectiveMax);
+    if (filtered.length === 0) filtered = unlockedPool;
+
+    // Prioritize Low HP cookies when user is warming up (< 2 completed)
+    if (!unlocked30) {
+      const lowFirst = filtered.filter((c) => c.hpTier === "low");
+      if (lowFirst.length > 0) filtered = lowFirst;
+    }
 
     const preferred = filtered.filter((c) =>
       inWorkHours ? c.thought.domain === "work" : c.thought.domain !== "work"
@@ -176,7 +196,6 @@ export function DicePomodoro({
     const finalPool = others.length > 0 ? others : rollPool;
     const winner = finalPool[Math.floor(Math.random() * finalPool.length)];
 
-    // Rapid vintage flip-clock scramble ticks before locking onto winner's time
     let tick = 0;
     const runScramble = () => {
       tick += 1;
@@ -200,11 +219,12 @@ export function DicePomodoro({
     runScramble();
   };
 
-  const handleFinish = (item: SprintCandidate) => {
+  const handleFinish = (item: CookieCandidate) => {
     setRunning(false);
-    setCelebrating(true);
-    onCompleteSprint(item.thought.id, item.taskId, item.durationMin);
-    window.setTimeout(() => setCelebrating(false), 2600);
+    setCelebrationMsg(`Cookie earned · +${item.xp} XP · +${item.hpBonus} HP`);
+    onCompleteCookie(item.thought.id, item.taskId, item.durationMin, item.xp, item.hpBonus);
+    setSelected(null);
+    window.setTimeout(() => setCelebrationMsg(""), 2600);
   };
 
   const totalSec = (selected?.durationMin || timeSlot) * 60;
@@ -219,9 +239,9 @@ export function DicePomodoro({
       transition={{ opacity: { duration: 0.25 }, y: { type: "spring", stiffness: 280, damping: 26 } }}
       className="relative mx-auto flex max-w-lg flex-col items-center pt-5 pb-6 sm:pt-8"
     >
-      {/* Celebration Confetti Burst */}
+      {/* Confetti Celebration */}
       <AnimatePresence>
-        {celebrating && (
+        {celebrationMsg && (
           <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden">
             {Array.from({ length: 30 }).map((_, i) => {
               const angle = (i / 30) * Math.PI * 2;
@@ -249,31 +269,52 @@ export function DicePomodoro({
               exit={{ scale: 0.88, opacity: 0 }}
               className="rounded-full bg-ink-primary px-6 py-3 text-sm font-semibold text-white shadow-apple-lg"
             >
-              Sprint complete · +50 XP
+              {celebrationMsg}
             </motion.div>
           </div>
         )}
       </AnimatePresence>
 
-      {/* Compact Top Filter Pills */}
+      {/* Duration (15m unlocked, 30m progressive unlock) + Energy Pills */}
       <div className="flex flex-wrap items-center justify-center gap-2">
         <div className="inline-flex items-center gap-0.5 rounded-full bg-subtle p-1">
-          {([15, 30] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => {
-                setTimeSlot(m);
-                if (!running && !selected) setSecondsLeft(m * 60);
-              }}
-              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
-                timeSlot === m ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"
-              }`}
-            >
-              <Clock className="h-3 w-3" />
-              {m}m
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setTimeSlot(15);
+              if (!running && !selected) setSecondsLeft(15 * 60);
+            }}
+            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
+              timeSlot === 15 ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"
+            }`}
+          >
+            <Clock className="h-3 w-3" />
+            15m
+          </button>
+
+          <button
+            type="button"
+            disabled={!unlocked30}
+            onClick={() => {
+              setTimeSlot(30);
+              if (!running && !selected) setSecondsLeft(30 * 60);
+            }}
+            title={
+              unlocked30
+                ? "30m High-HP Cookies unlocked"
+                : `Complete ${remainingToUnlock} more cookie to unlock 30m High-HP cookies`
+            }
+            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
+              !unlocked30
+                ? "cursor-not-allowed text-ink-tertiary opacity-70"
+                : timeSlot === 30
+                  ? "bg-white text-ink-primary shadow-sm"
+                  : "text-ink-secondary"
+            }`}
+          >
+            {unlocked30 ? <Clock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+            30m
+          </button>
         </div>
 
         <div className="inline-flex items-center gap-0.5 rounded-full bg-subtle p-1">
@@ -293,13 +334,15 @@ export function DicePomodoro({
         </div>
       </div>
 
-      {/* Subtle Schedule Context Pill */}
+      {/* Progressive Unlock Status */}
       <p className="mt-3 text-xs text-ink-tertiary">
-        {inWorkHours ? "Work hours" : "Personal time"} · {prefs.work_start}–{prefs.work_end}
+        {unlocked30
+          ? `30m High-HP Cookies unlocked · ${inWorkHours ? "Work hours" : "Personal time"}`
+          : `Complete ${remainingToUnlock} more ${remainingToUnlock === 1 ? "cookie" : "cookies"} to unlock 30m High-HP (+90 XP)`}
       </p>
 
-      {/* Active / Rolled Sprint Label Above Timer */}
-      <div className="mt-4 min-h-[70px] w-full px-2 text-center">
+      {/* Active / Rolled Dopamine Cookie */}
+      <div className="mt-4 min-h-[76px] w-full px-2 text-center">
         <AnimatePresence mode="wait">
           {rolling ? (
             <motion.div
@@ -309,7 +352,7 @@ export function DicePomodoro({
               exit={{ opacity: 0, y: -6 }}
               className="pt-3"
             >
-              <p className="text-sm font-medium text-apple-blue">Picking your next sprint…</p>
+              <p className="text-sm font-medium text-apple-blue">Baking a Dopamine Cookie…</p>
             </motion.div>
           ) : selected ? (
             <motion.div
@@ -319,20 +362,33 @@ export function DicePomodoro({
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.22 }}
             >
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                  selected.thought.domain === "work"
-                    ? "bg-apple-blue/[0.08] text-apple-blue"
-                    : "bg-apple-purple/[0.09] text-apple-purple"
-                }`}
-              >
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    selected.thought.domain === "work" ? "bg-apple-blue" : "bg-apple-purple"
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                    selected.thought.domain === "work"
+                      ? "bg-apple-blue/[0.08] text-apple-blue"
+                      : "bg-apple-purple/[0.09] text-apple-purple"
                   }`}
-                />
-                {selected.thought.project_name || selected.thought.project_tag}
-              </span>
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      selected.thought.domain === "work" ? "bg-apple-blue" : "bg-apple-purple"
+                    }`}
+                  />
+                  {selected.thought.project_name || selected.thought.project_tag}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    selected.hpTier === "high"
+                      ? "bg-apple-red/10 text-[#D70015]"
+                      : selected.hpTier === "medium"
+                        ? "bg-apple-orange/12 text-[#C93400]"
+                        : "bg-apple-green/12 text-[#248A3D]"
+                  }`}
+                >
+                  {selected.hpLabel} · +{selected.xp} XP
+                </span>
+              </div>
               <h2 className="mt-2 text-xl font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
                 {selected.title}
               </h2>
@@ -345,9 +401,14 @@ export function DicePomodoro({
               exit={{ opacity: 0 }}
               className="pt-2"
             >
-              <p className="text-lg font-medium text-ink-primary">Ready when you are</p>
+              <p className="inline-flex items-center gap-1.5 text-lg font-medium text-ink-primary">
+                <Cookie className="h-4 w-4 text-apple-orange" />
+                {unlockedPool.length} Dopamine Cookies ready
+              </p>
               <p className="mt-1 text-xs text-ink-secondary">
-                {pool.length} sprints in queue — roll to pick one
+                {unlocked30
+                  ? "Pick your energy and roll for a quick win or deep High-HP cookie"
+                  : "Starting with quick 15m Low-HP cookies to build momentum"}
               </p>
             </motion.div>
           )}
@@ -368,9 +429,11 @@ export function DicePomodoro({
                 ? "#FF9500"
                 : running
                   ? "#0071E3"
-                  : selected?.thought.domain === "personal"
-                    ? "#AF52DE"
-                    : "#1D1D1F"
+                  : selected?.hpTier === "high"
+                    ? "#FF3B30"
+                    : selected?.thought.domain === "personal"
+                      ? "#AF52DE"
+                      : "#1D1D1F"
             }
             strokeWidth="8"
             strokeLinecap="round"
@@ -381,7 +444,6 @@ export function DicePomodoro({
           />
         </svg>
 
-        {/* Split-Flap Digits */}
         <div className="relative z-10 flex flex-col items-center">
           <div className="flex items-center gap-1.5">
             <SplitFlapDigit value={displayDigits[0]} rolling={rolling} />
@@ -404,24 +466,24 @@ export function DicePomodoro({
 
           <span className="mt-3 text-[11px] font-medium uppercase tracking-[0.12em] text-ink-tertiary">
             {rolling
-              ? "Spinning"
+              ? "Rolling"
               : running
-                ? "In Focus"
+                ? "Cookie in progress"
                 : selected
-                  ? `${selected.durationMin} min · ${selected.energy}`
-                  : "Split-Flap Timer"}
+                  ? `${selected.durationMin}m · ${selected.hpLabel}`
+                  : "Dopamine Cookie"}
           </span>
         </div>
       </div>
 
-      {/* Thumb-Friendly Controls Centered Below Timer */}
+      {/* Controls */}
       <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
         <motion.button
           type="button"
           whileHover={{ scale: 1.03 }}
           whileTap={{ scale: 0.94 }}
           onClick={rollDice}
-          disabled={pool.length === 0 || rolling}
+          disabled={unlockedPool.length === 0 || rolling}
           className="inline-flex items-center gap-2 rounded-full border border-black/[0.08] bg-white px-5 py-3 text-sm font-medium text-ink-primary shadow-apple-sm hover:bg-subtle disabled:opacity-40 transition"
         >
           <motion.span
@@ -451,7 +513,6 @@ export function DicePomodoro({
         </motion.button>
       </div>
 
-      {/* Quiet Utility Actions */}
       {selected && !rolling && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <motion.button
@@ -461,7 +522,7 @@ export function DicePomodoro({
             className="inline-flex items-center gap-1.5 rounded-full bg-apple-green/12 px-3.5 py-1.5 text-xs font-semibold text-[#248A3D] hover:bg-apple-green/20 transition"
           >
             <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-            Complete (+50 XP)
+            Eat Cookie (+{selected.xp} XP)
           </motion.button>
           <button
             type="button"

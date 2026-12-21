@@ -58,7 +58,7 @@ export function DriveMode({
     if (saved) {
       const domainLabel = saved.domain === "work" ? "Work" : "Personal";
       const sprintCount = saved.micro_tasks?.length || 0;
-      const msg = `Added to ${domainLabel}, ${saved.project_name || saved.project_tag}. ${sprintCount} focus sprint${sprintCount === 1 ? "" : "s"} ready.`;
+      const msg = `Added to ${domainLabel}, ${saved.project_name || saved.project_tag}. ${sprintCount} dopamine cookie${sprintCount === 1 ? "" : "s"} ready.`;
       setLastReply(msg);
       setStatus("Captured. Tap for another.");
       speak(msg);

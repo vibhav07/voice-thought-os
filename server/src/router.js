@@ -12,9 +12,11 @@ const SYSTEM_PROMPT = `You are the voice-thought-os Intent Router. Convert a mes
   "micro_tasks": [
     {
       "id": "unique-short-id",
-      "title": "actionable 15 or 30 min Pomodoro step",
+      "title": "actionable 15 or 30 min Dopamine Cookie step",
       "duration_min": 15 or 30,
       "energy": "low" | "medium" | "high",
+      "hp_tier": "low" | "medium" | "high",
+      "xp": 25 | 45 | 90,
       "done": false
     }
   ],
@@ -248,11 +250,20 @@ function buildMicroTasks(actionItems, intent, title, defaultSprint = 15) {
       : /\b(draft|review|read|prepare|schedule|notes|explore|validate)\b/.test(lower)
         ? "medium"
         : "low";
+    const resolvedEnergy = intent === "idea" && energy === "low" ? "medium" : energy;
+    const hp_tier = duration_min === 30 && resolvedEnergy === "high"
+      ? "high"
+      : resolvedEnergy === "low"
+        ? "low"
+        : "medium";
+    const xp = hp_tier === "high" ? 90 : hp_tier === "medium" ? 45 : 25;
     return {
       id: `${prefix}-${idx + 1}`,
       title: item,
       duration_min,
-      energy: intent === "idea" && energy === "low" ? "medium" : energy,
+      energy: resolvedEnergy,
+      hp_tier,
+      xp,
       done: false,
     };
   });

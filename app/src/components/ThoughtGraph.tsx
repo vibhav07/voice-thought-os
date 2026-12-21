@@ -415,7 +415,7 @@ export function ThoughtGraph({
                         selectedId === cluster.id ? "text-white/80" : "text-ink-tertiary"
                       }`}
                     >
-                      {isWork ? "Work" : "Personal"} · {cluster.doneSprints}/{cluster.totalSprints} sprints
+                      {isWork ? "Work" : "Personal"} · {cluster.doneSprints}/{cluster.totalSprints} cookies
                     </div>
                   </div>
                 </motion.button>
@@ -554,7 +554,7 @@ export function ThoughtGraph({
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-apple-blue px-3 py-1.5 text-xs font-medium text-white hover:bg-apple-blueHover"
                     >
                       <Play className="h-3 w-3 fill-current" />
-                      Start Sprint
+                      Start Cookie
                     </button>
                     <button
                       type="button"
@@ -572,7 +572,7 @@ export function ThoughtGraph({
                 <div className="mt-2.5 space-y-2">
                   <p className="text-xs text-ink-secondary">
                     {selectedCluster.items.length} connected thoughts ·{" "}
-                    {selectedCluster.doneSprints}/{selectedCluster.totalSprints} sprints completed
+                    {selectedCluster.doneSprints}/{selectedCluster.totalSprints} cookies earned
                   </p>
                   <ul className="space-y-1">
                     {selectedCluster.items.map((item) => (
