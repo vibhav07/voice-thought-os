@@ -584,8 +584,13 @@ export default function App() {
               />
             </svg>
             <div className="text-left leading-tight">
-              <div className="text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
-                {session.isDemo ? "ThoughtOS" : session.displayName}
+              <div className="flex items-center gap-1.5 text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
+                <span>{session.isDemo ? "ThoughtOS" : session.displayName}</span>
+                {import.meta.env.VITE_APP_ENV === "dev" && (
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-700">
+                    DEV
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1 text-[10px] font-medium text-ink-tertiary">
                 <span

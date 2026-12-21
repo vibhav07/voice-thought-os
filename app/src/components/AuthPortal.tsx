@@ -57,8 +57,13 @@ export function AuthPortal({ onAuthenticated }: AuthPortalProps) {
               <rect x="18.2" y="9.5" width="3.2" height="5" rx="1.6" fill="#FFFFFF" />
             </svg>
           </div>
-          <h1 className="mt-4 text-2xl font-semibold tracking-[-0.03em] text-ink-primary">
+          <h1 className="mt-4 inline-flex items-center gap-2 text-2xl font-semibold tracking-[-0.03em] text-ink-primary">
             ThoughtOS
+            {import.meta.env.VITE_APP_ENV === "dev" && (
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-700">
+                DEV
+              </span>
+            )}
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">
             Your private, voice-first Life &amp; Work OS
