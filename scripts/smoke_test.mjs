@@ -93,6 +93,19 @@ async function main() {
     fullPage: false,
   });
 
+  // Mobile phone viewport check (iPhone 14 Pro size)
+  const mobilePage = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  await mobilePage.goto(APP_URL, { waitUntil: "networkidle" });
+  await mobilePage.waitForSelector('[data-testid="thought-card"]', { timeout: 10000 });
+  await mobilePage.waitForTimeout(800);
+  await mobilePage.screenshot({
+    path: path.join(OUT_DIR, "06-mobile-app.png"),
+    fullPage: false,
+  });
+  await mobilePage.close();
+
   await browser.close();
 
   console.log(`Console errors: ${consoleErrors.length}`);

@@ -6,7 +6,10 @@ import {
   ChevronDown,
   Car,
   SlidersHorizontal,
-  RotateCcw,
+  Download,
+  Mic,
+  Timer,
+  Network,
 } from "lucide-react";
 import {
   db,
@@ -47,10 +50,10 @@ const INTENT_FILTERS: { id: "all" | IntentType; label: string }[] = [
   { id: "spec", label: "Specs" },
 ];
 
-const NAV_TABS: { id: AppTab; label: string }[] = [
-  { id: "inbox", label: "Inbox" },
-  { id: "graph", label: "Graph" },
-  { id: "dice", label: "Roll Dice" },
+const DOCK_TABS: { id: AppTab; label: string; icon: typeof Mic }[] = [
+  { id: "inbox", label: "Capture", icon: Mic },
+  { id: "dice", label: "Focus", icon: Timer },
+  { id: "graph", label: "Graph", icon: Network },
 ];
 
 export default function App() {
@@ -79,7 +82,7 @@ export default function App() {
     setToast({ msg, undoId });
     window.setTimeout(() => {
       setToast((curr) => (curr?.msg === msg ? null : curr));
-    }, undoId ? 5200 : 3200);
+    }, undoId ? 5200 : 3000);
   };
 
   useEffect(() => {
@@ -138,7 +141,11 @@ export default function App() {
     return Array.from(names).sort();
   }, [thoughts]);
 
-  const bumpStats = async (patch: Partial<Pick<GamificationStats, "today_captures" | "today_focus_min" | "today_shipped" | "xp">>) => {
+  const bumpStats = async (
+    patch: Partial<
+      Pick<GamificationStats, "today_captures" | "today_focus_min" | "today_shipped" | "xp">
+    >
+  ) => {
     const next: GamificationStats = {
       ...stats,
       today_captures: stats.today_captures + (patch.today_captures || 0),
@@ -166,7 +173,7 @@ export default function App() {
       showToast(
         `${mergedInto ? "Merged into" : "Created"} ${domainLabel} · ${
           routed.project_name || routed.project_tag
-        } (+15 XP)`,
+        }`,
         routed.id
       );
       return routed;
@@ -200,7 +207,7 @@ export default function App() {
       await db.thoughts.put(localFallback);
       setThoughts((prev) => [localFallback, ...prev]);
       await bumpStats({ today_captures: 1, xp: 10 });
-      showToast("Saved offline to local vault", localFallback.id);
+      showToast("Saved offline", localFallback.id);
       return localFallback;
     } finally {
       setIsRouting(false);
@@ -210,20 +217,20 @@ export default function App() {
   const handleUndo = async (id: string) => {
     await db.thoughts.delete(id);
     setThoughts((prev) => prev.filter((t) => t.id !== id));
-    setToast({ msg: "Capture undone" });
-    window.setTimeout(() => setToast(null), 2000);
+    setToast({ msg: "Undone" });
+    window.setTimeout(() => setToast(null), 1800);
   };
 
   const handleUpdate = async (updated: Thought) => {
     await db.thoughts.put(updated);
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-    showToast("Changes saved");
+    showToast("Saved");
   };
 
   const handleDelete = async (id: string) => {
     await db.thoughts.delete(id);
     setThoughts((prev) => prev.filter((t) => t.id !== id));
-    showToast("Thought removed");
+    showToast("Removed");
   };
 
   const handleToggleMicroTask = async (thoughtId: string, taskId: string) => {
@@ -244,7 +251,7 @@ export default function App() {
     setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     if (newlyDone) {
       await bumpStats({ today_focus_min: duration, today_shipped: 1, xp: 35 });
-      showToast(`Sprint done · +${duration}m Focus · +35 XP`);
+      showToast(`+${duration}m Focus · +35 XP`);
     }
   };
 
@@ -270,7 +277,7 @@ export default function App() {
   const handleSavePrefs = async (next: UserPreferences) => {
     setPrefs(next);
     await db.preferences.put(next);
-    showToast(next.calibrated ? "Life profile calibrated" : "Preferences saved");
+    showToast(next.calibrated ? "Life profile saved" : "Preferences saved");
   };
 
   const handleDownloadIcs = (thought: Thought, title?: string, durationMin?: number) => {
@@ -300,19 +307,8 @@ export default function App() {
       setThoughts((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       showToast(res.message || `Synced to ${res.target}`);
     } catch {
-      showToast("Google sync unavailable right now");
+      showToast("Sync unavailable");
     }
-  };
-
-  const handleResetDemo = async () => {
-    await db.thoughts.clear();
-    await db.thoughts.bulkPut(FALLBACK_DEMO_THOUGHTS);
-    setThoughts(
-      [...FALLBACK_DEMO_THOUGHTS].sort((a, b) =>
-        b.created_at.localeCompare(a.created_at)
-      )
-    );
-    showToast("Demo vault restored");
   };
 
   const filtered = useMemo(() => {
@@ -347,60 +343,77 @@ export default function App() {
     return map;
   }, [thoughts]);
 
+  const capturePct = Math.min(1, stats.today_captures / Math.max(1, prefs.daily_capture_goal));
+  const focusPct = Math.min(1, stats.today_focus_min / Math.max(1, prefs.daily_focus_goal_min));
+
   return (
     <div className="min-h-screen bg-canvas text-ink-primary">
-      {/* Frosted Apple Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/80 backdrop-blur-2xl">
-        <div className="mx-auto flex h-[54px] max-w-6xl items-center justify-between gap-3 px-4 sm:px-8">
-          <div className="flex items-center gap-2.5">
-            <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0" aria-hidden="true">
-              <rect x="2" y="8" width="3.2" height="8" rx="1.6" fill="#1D1D1F" />
-              <rect x="7.4" y="3.5" width="3.2" height="17" rx="1.6" fill="#1D1D1F" />
-              <rect x="12.8" y="6" width="3.2" height="12" rx="1.6" fill="#0071E3" />
-              <rect x="18.2" y="9.5" width="3.2" height="5" rx="1.6" fill="#1D1D1F" />
+      {/* Compact Native-Style App Header */}
+      <header className="sticky top-0 z-30 border-b border-black/[0.05] bg-canvas/85 backdrop-blur-2xl">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => {
+              setPrefsTab("life");
+              setPrefsOpen(true);
+            }}
+            className="inline-flex items-center gap-2.5 rounded-full py-1 pr-2 hover:bg-subtle transition"
+            title="Daily Focus Rings & Life Profile"
+          >
+            {/* Mini inline Focus Ring emblem */}
+            <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0" aria-hidden="true">
+              <circle cx="16" cy="16" r="12" fill="none" stroke="rgba(255,149,0,0.18)" strokeWidth="3.2" />
+              <circle
+                cx="16"
+                cy="16"
+                r="12"
+                fill="none"
+                stroke="#FF9500"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 12}
+                strokeDashoffset={2 * Math.PI * 12 * (1 - Math.max(0.08, capturePct))}
+                transform="rotate(-90 16 16)"
+              />
+              <circle cx="16" cy="16" r="7.4" fill="none" stroke="rgba(52,199,89,0.2)" strokeWidth="3" />
+              <circle
+                cx="16"
+                cy="16"
+                r="7.4"
+                fill="none"
+                stroke="#34C759"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 7.4}
+                strokeDashoffset={2 * Math.PI * 7.4 * (1 - Math.max(0.08, focusPct))}
+                transform="rotate(-90 16 16)"
+              />
             </svg>
-            <span className="text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
-              ThoughtOS
-            </span>
-          </div>
-
-          {/* Center Primary Nav */}
-          <nav className="inline-flex items-center gap-0.5 rounded-full bg-subtle p-0.5">
-            {NAV_TABS.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  data-testid={`nav-${tab.id}`}
-                  className={`relative rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
-                    active ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
+            <div className="text-left leading-tight">
+              <div className="text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
+                ThoughtOS
+              </div>
+              <div className="flex items-center gap-1 text-[10px] font-medium text-ink-tertiary">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    serverOnline ? "bg-apple-green" : "bg-ink-tertiary"
                   }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="topNavPill"
-                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                      className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+                />
+                {stats.streak_days}d streak · {stats.xp} XP
+              </div>
+            </div>
+          </button>
 
-          {/* Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Compact Right Icon Controls */}
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setDriveOpen(true)}
-              title="Car / Hands-Free Drive Mode"
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
+              title="Drive Mode (Hands-Free)"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-subtle px-3 text-xs font-medium text-ink-primary hover:bg-black/[0.07] transition"
             >
-              <Car className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Drive</span>
+              <Car className="h-4 w-4" />
+              <span className="hidden sm:inline">Drive</span>
             </button>
 
             <button
@@ -409,33 +422,26 @@ export default function App() {
                 setPrefsTab("schedule");
                 setPrefsOpen(true);
               }}
-              title="Preferences & Life Calibration"
-              className="rounded-full p-2 text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
+              title="Preferences & 5-Q Life Profile"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              title="Reset demo vault"
-              className="hidden rounded-full p-2 text-ink-secondary hover:bg-subtle hover:text-ink-primary sm:inline-flex transition"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <SlidersHorizontal className="h-4 w-4" />
             </button>
 
             <button
               type="button"
               onClick={() => showToast(exportAllThoughtsBundle(thoughts))}
-              className="rounded-full bg-apple-blue px-3.5 py-1.5 text-xs font-medium text-white hover:bg-apple-blueHover transition"
+              title="Export Markdown Vault"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-ink-secondary hover:bg-subtle hover:text-ink-primary transition"
             >
-              Export
+              <Download className="h-4 w-4" />
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-5 pb-24 sm:px-8">
+      {/* Main Content with bottom padding for floating iOS tab dock */}
+      <main className="mx-auto max-w-5xl px-4 pb-28 sm:px-6">
         {activeTab === "inbox" && (
           <>
             <VoiceCapture
@@ -457,35 +463,9 @@ export default function App() {
               onOpenDice={() => setActiveTab("dice")}
             />
 
-            {/* Quiet Unified Legend Line */}
-            <div className="mx-auto mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-ink-tertiary">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-apple-blue" />
-                Work
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-apple-purple" />
-                Personal
-              </span>
-              <span>·</span>
-              <span>
-                <strong className="font-medium text-ink-secondary">{existingProjects.length}</strong>{" "}
-                auto-projects
-              </span>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    serverOnline ? "bg-apple-green" : "bg-ink-tertiary"
-                  }`}
-                />
-                {serverOnline ? "Connected" : "Offline"}
-              </span>
-            </div>
-
-            {/* Segmented Control & Search */}
-            <div className="mt-10 mb-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="inline-flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-full bg-subtle p-1">
+            {/* Segmented Filter Bar */}
+            <div className="mt-8 mb-5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-0.5 overflow-x-auto rounded-full bg-subtle p-1 no-scrollbar">
                 {INTENT_FILTERS.map((f) => {
                   const active = intentFilter === f.id;
                   return (
@@ -494,7 +474,7 @@ export default function App() {
                       type="button"
                       onClick={() => setIntentFilter(f.id)}
                       data-testid={`filter-${f.id}`}
-                      className={`relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                      className={`relative shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
                         active ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
                       }`}
                     >
@@ -505,9 +485,9 @@ export default function App() {
                           className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
                         />
                       )}
-                      <span className="relative z-10 flex items-center gap-1.5">
+                      <span className="relative z-10 flex items-center gap-1">
                         <span>{f.label}</span>
-                        <span className="tabular-nums text-[11px] text-ink-tertiary">
+                        <span className="tabular-nums text-[10px] text-ink-tertiary">
                           {counts[f.id] || 0}
                         </span>
                       </span>
@@ -522,7 +502,7 @@ export default function App() {
                     value={projectFilter}
                     onChange={(e) => setProjectFilter(e.target.value)}
                     aria-label="Filter by project"
-                    className="appearance-none rounded-full bg-subtle py-1.5 pl-3.5 pr-8 text-xs font-medium text-ink-secondary focus:outline-none focus:ring-2 focus:ring-apple-blue/25 cursor-pointer"
+                    className="appearance-none rounded-full bg-subtle py-1.5 pl-3 pr-7 text-xs font-medium text-ink-secondary focus:outline-none focus:ring-2 focus:ring-apple-blue/20 cursor-pointer"
                   >
                     <option value="all">All projects</option>
                     {existingProjects.map((p) => (
@@ -531,32 +511,32 @@ export default function App() {
                       </option>
                     ))}
                   </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary" />
+                  <ChevronDown className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 text-ink-tertiary" />
                 </div>
 
-                <div className="relative flex-1 sm:w-52">
-                  <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-ink-tertiary" />
+                <div className="relative flex-1 sm:w-44">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary" />
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search"
-                    className="w-full rounded-full bg-subtle py-1.5 pl-8 pr-3.5 text-xs text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-apple-blue/25"
+                    className="w-full rounded-full bg-subtle py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-apple-blue/20"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Bento Thought Grid */}
+            {/* Thought Feed */}
             {filtered.length === 0 ? (
               <motion.div
                 key="empty-state"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="rounded-[24px] border border-black/[0.06] bg-white p-14 text-center"
+                className="rounded-[24px] border border-black/[0.06] bg-white p-12 text-center"
               >
-                <p className="text-base font-medium text-ink-primary">No matching thoughts</p>
-                <p className="mt-1 text-sm text-ink-secondary">
-                  Try clearing your filter or record a new voice thought above.
+                <p className="text-sm font-medium text-ink-primary">No matching thoughts</p>
+                <p className="mt-1 text-xs text-ink-secondary">
+                  Tap the mic above or clear your filter.
                 </p>
               </motion.div>
             ) : (
@@ -565,7 +545,7 @@ export default function App() {
                 layout
                 initial={false}
                 animate={{ opacity: 1 }}
-                className="grid grid-cols-1 gap-5 lg:grid-cols-2"
+                className="grid grid-cols-1 gap-4 lg:grid-cols-2"
               >
                 <AnimatePresence mode="popLayout">
                   {filtered.map((thought, idx) => (
@@ -588,14 +568,6 @@ export default function App() {
           </>
         )}
 
-        {activeTab === "graph" && (
-          <ThoughtGraph
-            thoughts={thoughts}
-            onDownloadIcs={(t) => handleDownloadIcs(t)}
-            onStartSprint={handleStartSprint}
-          />
-        )}
-
         {activeTab === "dice" && (
           <DicePomodoro
             thoughts={thoughts}
@@ -607,7 +579,82 @@ export default function App() {
             onDownloadIcs={handleDownloadIcs}
           />
         )}
+
+        {activeTab === "graph" && (
+          <ThoughtGraph
+            thoughts={thoughts}
+            onDownloadIcs={(t) => handleDownloadIcs(t)}
+            onStartSprint={handleStartSprint}
+          />
+        )}
       </main>
+
+      {/* Dynamic Island Toast (positioned cleanly above floating tab dock) */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-[84px] z-50 flex justify-center px-4">
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ opacity: 0, y: 14, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.94 }}
+              transition={{ type: "spring", stiffness: 420, damping: 28 }}
+              role="status"
+              className="pointer-events-auto flex items-center gap-2 rounded-full bg-ink-primary px-4 py-2 text-xs font-medium text-white shadow-apple-lg"
+            >
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-apple-green text-ink-primary">
+                <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+              </span>
+              <span className="max-w-[230px] truncate sm:max-w-none">{toast.msg}</span>
+              {toast.undoId && (
+                <button
+                  type="button"
+                  onClick={() => void handleUndo(toast.undoId!)}
+                  className="ml-0.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/25 transition"
+                >
+                  Undo
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Floating Frosted iOS Bottom Tab Bar */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-4">
+        <nav
+          aria-label="Primary app navigation"
+          className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white/85 p-1.5 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.14)] backdrop-blur-2xl"
+        >
+          {DOCK_TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                data-testid={`nav-${tab.id}`}
+                className={`relative flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold transition-colors ${
+                  active ? "text-apple-blue" : "text-ink-secondary hover:text-ink-primary"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="iosTabIndicator"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-full bg-apple-blue/[0.1]"
+                  />
+                )}
+                <Icon className="relative z-10 h-4 w-4" strokeWidth={active ? 2.4 : 2} />
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Modals */}
       <PreferencesModal
@@ -624,36 +671,6 @@ export default function App() {
         onCapture={handleCapture}
         onClose={() => setDriveOpen(false)}
       />
-
-      {/* Dynamic Island Floating Pill Toast (with 1-click Undo) */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
-        <AnimatePresence>
-          {toast && (
-            <motion.div
-              initial={{ opacity: 0, y: 18, scale: 0.94 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.94 }}
-              transition={{ type: "spring", stiffness: 420, damping: 28 }}
-              role="status"
-              className="pointer-events-auto flex items-center gap-2.5 rounded-full bg-ink-primary px-4 py-2.5 text-xs font-medium text-white shadow-apple-lg"
-            >
-              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-apple-green text-ink-primary">
-                <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
-              </span>
-              <span className="whitespace-nowrap">{toast.msg}</span>
-              {toast.undoId && (
-                <button
-                  type="button"
-                  onClick={() => void handleUndo(toast.undoId!)}
-                  className="ml-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/25 transition"
-                >
-                  Undo
-                </button>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
     </div>
   );
 }
