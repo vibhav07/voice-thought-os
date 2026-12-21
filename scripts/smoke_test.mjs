@@ -87,7 +87,7 @@ async function main() {
   await page.waitForTimeout(400);
   const rollBtn = page.getByRole("button", { name: /Roll the Dice/i });
   await rollBtn.click();
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(1500);
   await page.screenshot({
     path: path.join(OUT_DIR, "05-dice-pomodoro.png"),
     fullPage: false,

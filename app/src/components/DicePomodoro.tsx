@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Dices,
@@ -31,6 +31,43 @@ interface SprintCandidate {
 
 const CONFETTI_COLORS = ["#0071E3", "#34C759", "#FF9500", "#AF52DE", "#FF3B30", "#5856D6"];
 
+/**
+ * Vintage mechanical split-flap digit tile (Braun / Solari inspired).
+ */
+function SplitFlapDigit({ value, rolling }: { value: string; rolling: boolean }) {
+  return (
+    <div
+      className="relative h-[68px] w-[48px] overflow-hidden rounded-[12px] bg-[#1D1D1F] shadow-[0_6px_16px_-4px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.16)] sm:h-[76px] sm:w-[54px]"
+      style={{ perspective: "420px" }}
+    >
+      {/* Top ambient gloss */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/[0.11] to-transparent" />
+
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.div
+          key={value}
+          initial={{ rotateX: -85, opacity: 0.4 }}
+          animate={{ rotateX: 0, opacity: 1 }}
+          exit={{ rotateX: 85, opacity: 0 }}
+          transition={{
+            duration: rolling ? 0.11 : 0.34,
+            ease: rolling ? "easeOut" : [0.22, 1, 0.36, 1],
+          }}
+          style={{ transformOrigin: "50% 50%", backfaceVisibility: "hidden" }}
+          className="flex h-full w-full items-center justify-center text-[40px] font-semibold leading-none tabular-nums text-[#FBFBFD] sm:text-[46px]"
+        >
+          {value}
+        </motion.div>
+      </AnimatePresence>
+
+      {/* Mechanical center split-flap seam & side hinges */}
+      <div className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 bg-black/75 shadow-[0_1px_0_rgba(255,255,255,0.08)]" />
+      <div className="pointer-events-none absolute left-0 top-1/2 h-2.5 w-[2.5px] -translate-y-1/2 rounded-r bg-white/15" />
+      <div className="pointer-events-none absolute right-0 top-1/2 h-2.5 w-[2.5px] -translate-y-1/2 rounded-l bg-white/15" />
+    </div>
+  );
+}
+
 export function DicePomodoro({
   thoughts,
   prefs,
@@ -45,8 +82,15 @@ export function DicePomodoro({
   const [rolling, setRolling] = useState(false);
   const [selected, setSelected] = useState<SprintCandidate | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(timeSlot * 60);
+  const [displayDigits, setDisplayDigits] = useState<string[]>([
+    String(Math.floor(timeSlot / 10)),
+    String(timeSlot % 10),
+    "0",
+    "0",
+  ]);
   const [running, setRunning] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
+  const scrambleRef = useRef<number | null>(null);
 
   const inWorkHours = isWithinWorkHours(prefs);
 
@@ -67,6 +111,14 @@ export function DicePomodoro({
     }
     return items;
   }, [thoughts]);
+
+  // Sync split-flap digits whenever secondsLeft changes (when not scrambling)
+  useEffect(() => {
+    if (rolling) return;
+    const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
+    const ss = String(secondsLeft % 60).padStart(2, "0");
+    setDisplayDigits([mm[0], mm[1], ss[0], ss[1]]);
+  }, [secondsLeft, rolling]);
 
   useEffect(() => {
     if (!initialPick) return;
@@ -97,6 +149,12 @@ export function DicePomodoro({
     return () => window.clearInterval(id);
   }, [running, selected]);
 
+  useEffect(() => {
+    return () => {
+      if (scrambleRef.current) window.clearInterval(scrambleRef.current);
+    };
+  }, []);
+
   const rollDice = () => {
     if (pool.length === 0 || rolling) return;
     setRolling(true);
@@ -118,11 +176,28 @@ export function DicePomodoro({
     const finalPool = others.length > 0 ? others : rollPool;
     const winner = finalPool[Math.floor(Math.random() * finalPool.length)];
 
-    window.setTimeout(() => {
-      setSelected(winner);
-      setSecondsLeft(winner.durationMin * 60);
-      setRolling(false);
-    }, 520);
+    // Rapid vintage flip-clock scramble ticks before locking onto winner's time
+    let tick = 0;
+    const runScramble = () => {
+      tick += 1;
+      if (tick <= 9) {
+        setDisplayDigits([
+          String(Math.floor(Math.random() * 4)),
+          String(Math.floor(Math.random() * 10)),
+          String(Math.floor(Math.random() * 6)),
+          String(Math.floor(Math.random() * 10)),
+        ]);
+        const delay = tick < 6 ? 70 : 110 + (tick - 6) * 35;
+        scrambleRef.current = window.setTimeout(runScramble, delay);
+      } else {
+        const finalMm = String(winner.durationMin).padStart(2, "0");
+        setSelected(winner);
+        setSecondsLeft(winner.durationMin * 60);
+        setDisplayDigits([finalMm[0], finalMm[1], "0", "0"]);
+        setRolling(false);
+      }
+    };
+    runScramble();
   };
 
   const handleFinish = (item: SprintCandidate) => {
@@ -134,9 +209,7 @@ export function DicePomodoro({
 
   const totalSec = (selected?.durationMin || timeSlot) * 60;
   const pct = 1 - secondsLeft / Math.max(1, totalSec);
-  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
-  const ss = String(secondsLeft % 60).padStart(2, "0");
-  const radius = 104;
+  const radius = 148;
   const circ = 2 * Math.PI * radius;
 
   return (
@@ -144,7 +217,7 @@ export function DicePomodoro({
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ opacity: { duration: 0.25 }, y: { type: "spring", stiffness: 280, damping: 26 } }}
-      className="relative mx-auto flex max-w-md flex-col items-center pt-5 pb-6 sm:pt-8"
+      className="relative mx-auto flex max-w-lg flex-col items-center pt-5 pb-6 sm:pt-8"
     >
       {/* Celebration Confetti Burst */}
       <AnimatePresence>
@@ -226,9 +299,19 @@ export function DicePomodoro({
       </p>
 
       {/* Active / Rolled Sprint Label Above Timer */}
-      <div className="mt-4 min-h-[72px] w-full text-center px-2">
+      <div className="mt-4 min-h-[70px] w-full px-2 text-center">
         <AnimatePresence mode="wait">
-          {selected ? (
+          {rolling ? (
+            <motion.div
+              key="rolling-status"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="pt-3"
+            >
+              <p className="text-sm font-medium text-apple-blue">Picking your next sprint…</p>
+            </motion.div>
+          ) : selected ? (
             <motion.div
               key={selected.taskId}
               initial={{ opacity: 0, y: 8 }}
@@ -271,37 +354,62 @@ export function DicePomodoro({
         </AnimatePresence>
       </div>
 
-      {/* HERO: Dead-Center Large Circular Pomodoro Timer */}
-      <div className="relative mt-2 flex h-[256px] w-[256px] items-center justify-center rounded-full bg-white shadow-[0_14px_48px_-12px_rgba(0,0,0,0.09)] border border-black/[0.04]">
-        <svg viewBox="0 0 240 240" className="h-full w-full">
-          <circle cx="120" cy="120" r={radius} fill="none" stroke="#F2F2F7" strokeWidth="10" />
+      {/* HERO: Centered Vintage Split-Flap Clock Inside Apple Progress Ring */}
+      <div className="relative mt-2 flex h-[310px] w-[310px] items-center justify-center rounded-full border border-black/[0.05] bg-white shadow-[0_18px_52px_-16px_rgba(0,0,0,0.1)] sm:h-[330px] sm:w-[330px]">
+        <svg viewBox="0 0 320 320" className="absolute inset-0 h-full w-full">
+          <circle cx="160" cy="160" r={radius} fill="none" stroke="#F2F2F7" strokeWidth="8" />
           <motion.circle
-            cx="120"
-            cy="120"
+            cx="160"
+            cy="160"
             r={radius}
             fill="none"
             stroke={
-              running
-                ? "#0071E3"
-                : selected?.thought.domain === "personal"
-                  ? "#AF52DE"
-                  : "#1D1D1F"
+              rolling
+                ? "#FF9500"
+                : running
+                  ? "#0071E3"
+                  : selected?.thought.domain === "personal"
+                    ? "#AF52DE"
+                    : "#1D1D1F"
             }
-            strokeWidth="10"
+            strokeWidth="8"
             strokeLinecap="round"
             strokeDasharray={circ}
-            animate={{ strokeDashoffset: circ * (1 - pct) }}
+            animate={{ strokeDashoffset: circ * (1 - (rolling ? 0.25 : pct)) }}
             transition={{ duration: 0.45, ease: "easeOut" }}
-            transform="rotate(-90 120 120)"
+            transform="rotate(-90 160 160)"
           />
         </svg>
 
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-[54px] font-semibold leading-none tabular-nums tracking-[-0.04em] text-ink-primary">
-            {mm}:{ss}
-          </span>
-          <span className="mt-2 text-xs font-medium text-ink-tertiary">
-            {running ? "Focus session" : selected ? `${selected.durationMin}m · ${selected.energy}` : "Pomodoro"}
+        {/* Split-Flap Digits */}
+        <div className="relative z-10 flex flex-col items-center">
+          <div className="flex items-center gap-1.5">
+            <SplitFlapDigit value={displayDigits[0]} rolling={rolling} />
+            <SplitFlapDigit value={displayDigits[1]} rolling={rolling} />
+            <div className="flex flex-col gap-2 px-0.5">
+              <span
+                className={`h-2 w-2 rounded-full transition-colors ${
+                  running ? "animate-pulse bg-apple-blue" : "bg-ink-tertiary/60"
+                }`}
+              />
+              <span
+                className={`h-2 w-2 rounded-full transition-colors ${
+                  running ? "animate-pulse bg-apple-blue" : "bg-ink-tertiary/60"
+                }`}
+              />
+            </div>
+            <SplitFlapDigit value={displayDigits[2]} rolling={rolling} />
+            <SplitFlapDigit value={displayDigits[3]} rolling={rolling} />
+          </div>
+
+          <span className="mt-3 text-[11px] font-medium uppercase tracking-[0.12em] text-ink-tertiary">
+            {rolling
+              ? "Spinning"
+              : running
+                ? "In Focus"
+                : selected
+                  ? `${selected.durationMin} min · ${selected.energy}`
+                  : "Split-Flap Timer"}
           </span>
         </div>
       </div>
@@ -314,11 +422,11 @@ export function DicePomodoro({
           whileTap={{ scale: 0.94 }}
           onClick={rollDice}
           disabled={pool.length === 0 || rolling}
-          className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 text-sm font-medium text-ink-primary border border-black/[0.08] shadow-apple-sm hover:bg-subtle disabled:opacity-40 transition"
+          className="inline-flex items-center gap-2 rounded-full border border-black/[0.08] bg-white px-5 py-3 text-sm font-medium text-ink-primary shadow-apple-sm hover:bg-subtle disabled:opacity-40 transition"
         >
           <motion.span
-            animate={rolling ? { rotate: 360 } : { rotate: 0 }}
-            transition={{ duration: 0.5, ease: "easeInOut" }}
+            animate={rolling ? { rotate: 720 } : { rotate: 0 }}
+            transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
             className="inline-flex"
           >
             <Dices className="h-4 w-4 text-apple-blue" />
@@ -331,16 +439,20 @@ export function DicePomodoro({
           whileHover={{ scale: 1.03 }}
           whileTap={{ scale: 0.94 }}
           onClick={() => setRunning((r) => !r)}
-          disabled={!selected}
+          disabled={!selected || rolling}
           className="inline-flex items-center gap-2 rounded-full bg-apple-blue px-6 py-3 text-sm font-medium text-white shadow-[0_8px_24px_-6px_rgba(0,113,227,0.45)] hover:bg-apple-blueHover disabled:bg-black/10 disabled:text-ink-tertiary disabled:shadow-none transition"
         >
-          {running ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+          {running ? (
+            <Pause className="h-4 w-4 fill-current" />
+          ) : (
+            <Play className="h-4 w-4 fill-current" />
+          )}
           {running ? "Pause" : "Start"}
         </motion.button>
       </div>
 
       {/* Quiet Utility Actions */}
-      {selected && (
+      {selected && !rolling && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <motion.button
             type="button"

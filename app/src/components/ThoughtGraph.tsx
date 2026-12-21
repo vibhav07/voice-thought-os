@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, Clock, X } from "lucide-react";
-import type { Thought } from "../types";
+import { Calendar, Play, X, ZoomIn, ZoomOut, Link2 } from "lucide-react";
+import type { IntentType, Thought } from "../types";
 
 interface ThoughtGraphProps {
   thoughts: Thought[];
@@ -9,23 +9,53 @@ interface ThoughtGraphProps {
   onStartSprint: (thought: Thought, taskId?: string) => void;
 }
 
-interface GraphNode {
+const CANVAS_W = 1080;
+const CANVAS_H = 660;
+
+const INTENT_DOT: Record<IntentType, string> = {
+  idea: "#FF9500",
+  reminder: "#FF3B30",
+  note: "#5856D6",
+  chart: "#0071E3",
+  spec: "#AF52DE",
+};
+
+interface ProjectCluster {
   id: string;
-  kind: "project" | "thought";
-  label: string;
+  name: string;
+  domain: "work" | "personal";
+  items: Thought[];
+  doneSprints: number;
+  totalSprints: number;
+  x: number;
+  y: number;
+}
+
+interface ThoughtNode {
+  id: string;
+  thought: Thought;
+  projectId: string;
   domain: "work" | "personal";
   x: number;
   y: number;
-  r: number;
-  thought?: Thought;
-  count?: number;
 }
 
-interface GraphEdge {
-  from: string;
-  to: string;
-  kind: "belongs" | "tag";
-  label?: string;
+interface TagBridge {
+  from: ThoughtNode;
+  to: ThoughtNode;
+  tag: string;
+}
+
+function shorten(text: string, max = 24): string {
+  return text.length > max ? `${text.slice(0, max - 1).trim()}…` : text;
+}
+
+function curvePath(x1: number, y1: number, x2: number, y2: number, bend = 0.25): string {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const mx = (x1 + x2) / 2 - dy * bend * 0.28;
+  const my = (y1 + y2) / 2 + dx * bend * 0.28;
+  return `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
 }
 
 export function ThoughtGraph({
@@ -33,243 +63,458 @@ export function ThoughtGraph({
   onDownloadIcs,
   onStartSprint,
 }: ThoughtGraphProps) {
+  const [domainFilter, setDomainFilter] = useState<"all" | "work" | "personal">("all");
+  const [showBridges, setShowBridges] = useState(true);
+  const [zoom, setZoom] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const { nodes, edges } = useMemo(() => {
-    const projectMap = new Map<string, Thought[]>();
-    for (const t of thoughts) {
-      const pname = t.project_name || t.project_tag || "General Inbox";
-      const list = projectMap.get(pname) || [];
+  const visibleThoughts = useMemo(() => {
+    if (domainFilter === "all") return thoughts;
+    return thoughts.filter((t) =>
+      domainFilter === "work" ? t.domain === "work" : t.domain !== "work"
+    );
+  }, [thoughts, domainFilter]);
+
+  const { clusters, thoughtNodes, bridges } = useMemo(() => {
+    const map = new Map<string, Thought[]>();
+    for (const t of visibleThoughts) {
+      const name = t.project_name || t.project_tag || "General Inbox";
+      const list = map.get(name) || [];
       list.push(t);
-      projectMap.set(pname, list);
+      map.set(name, list);
     }
 
-    const projects = Array.from(projectMap.entries());
-    const cx = 480;
-    const cy = 270;
-    const orbitRx = 260;
-    const orbitRy = 155;
+    const entries = Array.from(map.entries());
+    const cList: ProjectCluster[] = [];
+    const tList: ThoughtNode[] = [];
 
-    const gNodes: GraphNode[] = [];
-    const gEdges: GraphEdge[] = [];
+    // Clean, collision-free structured grid layout for project clusters
+    const cols = entries.length <= 2 ? entries.length : entries.length <= 4 ? 2 : 3;
+    const rows = Math.max(1, Math.ceil(entries.length / Math.max(1, cols)));
+    const cellW = CANVAS_W / Math.max(1, cols);
+    const cellH = CANVAS_H / rows;
 
-    projects.forEach(([pname, items], pIdx) => {
-      const angle = (pIdx / Math.max(1, projects.length)) * Math.PI * 2 - Math.PI / 2;
-      const px = cx + Math.cos(angle) * orbitRx;
-      const py = cy + Math.sin(angle) * orbitRy;
+    entries.forEach(([name, items], idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const px = cellW * col + cellW / 2;
+      const py = cellH * row + cellH / 2 - (items.length > 1 ? 18 : 10);
+
       const workVotes = items.filter((i) => i.domain === "work").length;
       const domain: "work" | "personal" = workVotes >= items.length / 2 ? "work" : "personal";
-      const pid = `proj-${pname}`;
+      const allSprints = items.flatMap((i) => i.micro_tasks || []);
+      const doneSprints = allSprints.filter((m) => m.done).length;
+      const pid = `proj-${name}`;
 
-      gNodes.push({
+      cList.push({
         id: pid,
-        kind: "project",
-        label: pname,
+        name,
         domain,
+        items,
+        doneSprints,
+        totalSprints: allSprints.length,
         x: px,
         y: py,
-        r: 22 + Math.min(items.length * 4, 14),
-        count: items.length,
       });
 
+      // Place readable thought pill chips neatly below/around each project hub
       items.forEach((t, tIdx) => {
-        const spread = items.length === 1 ? 0 : (tIdx / (items.length - 1) - 0.5) * 1.1;
-        const tAngle = angle + spread;
-        const dist = 78 + (tIdx % 2) * 18;
-        const tx = Math.max(58, Math.min(902, px + Math.cos(tAngle) * dist));
-        const ty = Math.max(52, Math.min(488, py + Math.sin(tAngle) * dist));
-        gNodes.push({
+        let tx = px;
+        let ty = py + 88;
+        if (items.length === 2) {
+          tx = px + (tIdx === 0 ? -92 : 92);
+          ty = py + 92;
+        } else if (items.length === 3) {
+          const offsets = [
+            [-98, 86],
+            [98, 86],
+            [0, 134],
+          ];
+          tx = px + offsets[tIdx][0];
+          ty = py + offsets[tIdx][1];
+        } else if (items.length >= 4) {
+          const spreadAngle = (tIdx / items.length) * Math.PI * 1.15 - Math.PI * 0.08;
+          tx = px + Math.cos(spreadAngle) * 118;
+          ty = py + 44 + Math.sin(spreadAngle) * 82;
+        }
+
+        tList.push({
           id: t.id,
-          kind: "thought",
-          label: t.title,
-          domain: t.domain === "work" ? "work" : "personal",
-          x: tx,
-          y: ty,
-          r: 10,
           thought: t,
+          projectId: pid,
+          domain: t.domain === "work" ? "work" : "personal",
+          x: Math.max(96, Math.min(CANVAS_W - 96, tx)),
+          y: Math.max(54, Math.min(CANVAS_H - 42, ty)),
         });
-        gEdges.push({ from: pid, to: t.id, kind: "belongs" });
       });
     });
 
-    // Subtle cross-links for shared tags across different projects
-    for (let i = 0; i < thoughts.length; i++) {
-      for (let j = i + 1; j < thoughts.length; j++) {
-        const a = thoughts[i];
-        const b = thoughts[j];
-        if ((a.project_name || a.project_tag) === (b.project_name || b.project_tag)) continue;
-        const shared = (a.related_tags || []).find((tag) =>
-          (b.related_tags || []).includes(tag)
+    // Cross-project tag bridges (limit duplicates per tag for clean visual signal)
+    const bList: TagBridge[] = [];
+    const seenTags = new Set<string>();
+    for (let i = 0; i < tList.length; i++) {
+      for (let j = i + 1; j < tList.length; j++) {
+        const a = tList[i];
+        const b = tList[j];
+        if (a.projectId === b.projectId) continue;
+        const shared = (a.thought.related_tags || []).find((tag) =>
+          (b.thought.related_tags || []).includes(tag)
         );
-        if (shared) {
-          gEdges.push({ from: a.id, to: b.id, kind: "tag", label: shared });
+        if (shared && !seenTags.has(`${shared}-${a.projectId}-${b.projectId}`)) {
+          seenTags.add(`${shared}-${a.projectId}-${b.projectId}`);
+          bList.push({ from: a, to: b, tag: shared });
         }
       }
     }
 
-    return { nodes: gNodes, edges: gEdges };
-  }, [thoughts]);
+    return { clusters: cList, thoughtNodes: tList, bridges: bList.slice(0, 8) };
+  }, [visibleThoughts]);
 
-  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
-  const selectedNode = selectedId ? nodeMap.get(selectedId) : null;
+  const activeId = hoveredId || selectedId;
 
-  const connectedIds = useMemo(() => {
+  const connected = useMemo(() => {
     const set = new Set<string>();
-    if (!selectedId) return set;
-    set.add(selectedId);
-    for (const e of edges) {
-      if (e.from === selectedId) set.add(e.to);
-      if (e.to === selectedId) set.add(e.from);
+    if (!activeId) return set;
+    set.add(activeId);
+    for (const tn of thoughtNodes) {
+      if (tn.id === activeId) set.add(tn.projectId);
+      if (tn.projectId === activeId) set.add(tn.id);
+    }
+    for (const br of bridges) {
+      if (br.from.id === activeId) set.add(br.to.id);
+      if (br.to.id === activeId) set.add(br.from.id);
     }
     return set;
-  }, [selectedId, edges]);
+  }, [activeId, thoughtNodes, bridges]);
+
+  const selectedCluster = clusters.find((c) => c.id === selectedId) || null;
+  const selectedThought = thoughtNodes.find((t) => t.id === selectedId) || null;
 
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-      className="pt-8"
+      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+      className="pt-5"
     >
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-3xl font-semibold tracking-[-0.03em] text-ink-primary">
-            Unified Life &amp; Work Graph
-          </h2>
-          <p className="mt-1 text-sm text-ink-secondary">
-            One connected web of auto-created projects and shared tags. Click any node to inspect connections.
-          </p>
+      {/* Toolbar */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-0.5 rounded-full bg-subtle p-1">
+            {(["all", "work", "personal"] as const).map((d) => {
+              const active = domainFilter === d;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => {
+                    setDomainFilter(d);
+                    setSelectedId(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-medium capitalize transition ${
+                    active ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"
+                  }`}
+                >
+                  {d !== "all" && (
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        d === "work" ? "bg-apple-blue" : "bg-apple-purple"
+                      }`}
+                    />
+                  )}
+                  {d}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowBridges((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+              showBridges
+                ? "bg-ink-primary text-white"
+                : "bg-subtle text-ink-secondary hover:text-ink-primary"
+            }`}
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            Connections ({bridges.length})
+          </button>
         </div>
-        <div className="flex items-center gap-4 text-xs font-medium text-ink-secondary">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-apple-blue" />
-            Work
+
+        <div className="hidden items-center gap-1 rounded-full bg-subtle p-1 sm:inline-flex">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
+            className="rounded-full p-1 text-ink-secondary hover:bg-white hover:text-ink-primary transition"
+            aria-label="Zoom out"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <span className="min-w-[44px] text-center text-[11px] font-medium tabular-nums text-ink-secondary">
+            {Math.round(zoom * 100)}%
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-apple-purple" />
-            Personal
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-px w-4 border-t border-dashed border-ink-tertiary" />
-            Shared tag link
-          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))))}
+            className="rounded-full p-1 text-ink-secondary hover:bg-white hover:text-ink-primary transition"
+            aria-label="Zoom in"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
+      {/* Interactive Graph Surface */}
       <div className="relative overflow-hidden rounded-[28px] border border-black/[0.06] bg-white shadow-apple-md">
-        <svg viewBox="0 0 960 540" className="h-auto w-full select-none">
-          {/* Subtle architectural dot grid */}
-          <defs>
-            <pattern id="appleDots" width="28" height="28" patternUnits="userSpaceOnUse">
-              <circle cx="2" cy="2" r="1" fill="rgba(0,0,0,0.06)" />
-            </pattern>
-          </defs>
-          <rect width="960" height="540" fill="url(#appleDots)" />
+        <div className="overflow-x-auto">
+          <div
+            className="relative mx-auto transition-transform duration-200 origin-top"
+            style={{
+              width: "100%",
+              minWidth: "720px",
+              aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
+              transform: `scale(${zoom})`,
+              backgroundImage: "radial-gradient(rgba(0,0,0,0.055) 1px, transparent 1px)",
+              backgroundSize: "24px 24px",
+            }}
+          >
+            {/* Curved Bézier Edges SVG Layer */}
+            <svg
+              viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            >
+              {/* Cross-project shared tag bridges */}
+              {showBridges &&
+                bridges.map((br, i) => {
+                  const hi =
+                    !activeId ||
+                    connected.has(br.from.id) ||
+                    connected.has(br.to.id);
+                  return (
+                    <g key={`br-${i}`}>
+                      <path
+                        d={curvePath(br.from.x, br.from.y, br.to.x, br.to.y, i % 2 === 0 ? 0.4 : -0.4)}
+                        fill="none"
+                        stroke="#86868B"
+                        strokeWidth={activeId && hi ? 1.8 : 1.15}
+                        strokeDasharray="4 6"
+                        opacity={activeId ? (hi ? 0.72 : 0.08) : 0.36}
+                      />
+                    </g>
+                  );
+                })}
 
-          {/* Edges */}
-          {edges.map((e, idx) => {
-            const from = nodeMap.get(e.from);
-            const to = nodeMap.get(e.to);
-            if (!from || !to) return null;
-            const highlighted =
-              !selectedId || (connectedIds.has(e.from) && connectedIds.has(e.to));
-            return (
-              <line
-                key={idx}
-                x1={from.x}
-                y1={from.y}
-                x2={to.x}
-                y2={to.y}
-                stroke={
-                  e.kind === "tag"
-                    ? "#86868B"
-                    : from.domain === "work"
-                      ? "#0071E3"
-                      : "#AF52DE"
-                }
-                strokeWidth={e.kind === "tag" ? 1.2 : 1.8}
-                strokeDasharray={e.kind === "tag" ? "4 5" : undefined}
-                opacity={highlighted ? (e.kind === "tag" ? 0.55 : 0.35) : 0.08}
-              />
-            );
-          })}
+              {/* Project → Thought connectors */}
+              {thoughtNodes.map((tn) => {
+                const parent = clusters.find((c) => c.id === tn.projectId);
+                if (!parent) return null;
+                const hi = !activeId || (connected.has(tn.id) && connected.has(parent.id));
+                const color = tn.domain === "work" ? "#0071E3" : "#AF52DE";
+                return (
+                  <path
+                    key={`edge-${tn.id}`}
+                    d={curvePath(parent.x, parent.y + 18, tn.x, tn.y - 10, 0)}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={hi && activeId ? 2.6 : 1.9}
+                    opacity={hi ? (activeId ? 0.75 : 0.34) : 0.08}
+                  />
+                );
+              })}
+            </svg>
 
-          {/* Nodes */}
-          {nodes.map((n) => {
-            const isActive = !selectedId || connectedIds.has(n.id);
-            const color = n.domain === "work" ? "#0071E3" : "#AF52DE";
-            const fill = n.kind === "project" ? color : "#FFFFFF";
-            return (
-              <g
-                key={n.id}
-                onClick={() => setSelectedId(selectedId === n.id ? null : n.id)}
-                className="cursor-pointer"
-                style={{ opacity: isActive ? 1 : 0.22, transition: "opacity 0.2s ease" }}
-              >
-                <circle
-                  cx={n.x}
-                  cy={n.y}
-                  r={n.r}
-                  fill={fill}
-                  stroke={color}
-                  strokeWidth={n.kind === "project" ? 3 : 2.2}
-                />
-                {n.kind === "project" && (
-                  <>
+            {/* Project Hub Pill Cards */}
+            {clusters.map((cluster) => {
+              const isWork = cluster.domain === "work";
+              const hi = !activeId || connected.has(cluster.id);
+              const pct =
+                cluster.totalSprints > 0
+                  ? cluster.doneSprints / cluster.totalSprints
+                  : 0;
+              const ringCirc = 2 * Math.PI * 12;
+
+              return (
+                <motion.button
+                  key={cluster.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedId(selectedId === cluster.id ? null : cluster.id)
+                  }
+                  onMouseEnter={() => setHoveredId(cluster.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.97 }}
+                  style={{
+                    left: `${(cluster.x / CANVAS_W) * 100}%`,
+                    top: `${(cluster.y / CANVAS_H) * 100}%`,
+                    transform: "translate(-50%, -50%)",
+                    opacity: hi ? 1 : 0.25,
+                  }}
+                  className={`absolute flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left shadow-[0_8px_24px_-6px_rgba(0,0,0,0.1)] transition-opacity ${
+                    selectedId === cluster.id
+                      ? isWork
+                        ? "border-apple-blue bg-apple-blue text-white"
+                        : "border-apple-purple bg-apple-purple text-white"
+                      : "border-black/[0.08] bg-white text-ink-primary hover:border-black/20"
+                  }`}
+                >
+                  {/* Mini sprint progress ring */}
+                  <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0">
+                    <circle
+                      cx="16"
+                      cy="16"
+                      r="12"
+                      fill="none"
+                      stroke={
+                        selectedId === cluster.id
+                          ? "rgba(255,255,255,0.28)"
+                          : isWork
+                            ? "rgba(0,113,227,0.15)"
+                            : "rgba(175,82,222,0.16)"
+                      }
+                      strokeWidth="3.2"
+                    />
+                    <circle
+                      cx="16"
+                      cy="16"
+                      r="12"
+                      fill="none"
+                      stroke={
+                        selectedId === cluster.id
+                          ? "#FFFFFF"
+                          : isWork
+                            ? "#0071E3"
+                            : "#AF52DE"
+                      }
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCirc}
+                      strokeDashoffset={ringCirc * (1 - Math.max(0.1, pct))}
+                      transform="rotate(-90 16 16)"
+                    />
                     <text
-                      x={n.x}
-                      y={n.y + 4}
+                      x="16"
+                      y="20"
                       textAnchor="middle"
-                      fontSize="11"
+                      fontSize="10"
                       fontWeight="700"
-                      fill="#FFFFFF"
+                      fill={selectedId === cluster.id ? "#FFFFFF" : "#1D1D1F"}
                     >
-                      {n.count}
+                      {cluster.items.length}
                     </text>
-                    <text
-                      x={n.x}
-                      y={n.y + n.r + 14}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="600"
-                      fill="#1D1D1F"
-                    >
-                      {n.label}
-                    </text>
-                  </>
-                )}
-              </g>
-            );
-          })}
-        </svg>
+                  </svg>
 
-        {/* Inspector Popover */}
+                  <div className="leading-tight">
+                    <div className="whitespace-nowrap text-[12.5px] font-semibold tracking-[-0.01em]">
+                      {shorten(cluster.name, 22)}
+                    </div>
+                    <div
+                      className={`text-[10px] font-medium ${
+                        selectedId === cluster.id ? "text-white/80" : "text-ink-tertiary"
+                      }`}
+                    >
+                      {isWork ? "Work" : "Personal"} · {cluster.doneSprints}/{cluster.totalSprints} sprints
+                    </div>
+                  </div>
+                </motion.button>
+              );
+            })}
+
+            {/* Readable Thought Satellite Pills */}
+            {thoughtNodes.map((tn) => {
+              const hi = !activeId || connected.has(tn.id);
+              const isSelected = selectedId === tn.id;
+              return (
+                <motion.button
+                  key={tn.id}
+                  type="button"
+                  onClick={() => setSelectedId(isSelected ? null : tn.id)}
+                  onMouseEnter={() => setHoveredId(tn.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.96 }}
+                  style={{
+                    left: `${(tn.x / CANVAS_W) * 100}%`,
+                    top: `${(tn.y / CANVAS_H) * 100}%`,
+                    transform: "translate(-50%, -50%)",
+                    opacity: hi ? 1 : 0.22,
+                  }}
+                  className={`absolute inline-flex max-w-[172px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-sm transition-opacity ${
+                    isSelected
+                      ? "border-ink-primary bg-ink-primary text-white"
+                      : "border-black/[0.08] bg-white/95 text-ink-primary hover:bg-subtle"
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: INTENT_DOT[tn.thought.intent] || "#0071E3" }}
+                  />
+                  <span className="truncate">{shorten(tn.thought.title, 21)}</span>
+                </motion.button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Rich Inspector Card */}
         <AnimatePresence>
-          {selectedNode && (
+          {(selectedCluster || selectedThought) && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              className="absolute bottom-4 right-4 left-4 sm:left-auto sm:w-80 rounded-2xl border border-black/[0.08] bg-white/95 p-4 shadow-apple-lg backdrop-blur-xl"
+              exit={{ opacity: 0, y: 8 }}
+              className="absolute bottom-4 left-4 right-4 rounded-2xl border border-black/[0.08] bg-white/95 p-4 shadow-apple-lg backdrop-blur-xl sm:left-auto sm:w-[340px]"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
-                      selectedNode.domain === "work" ? "text-apple-blue" : "text-apple-purple"
-                    }`}
-                  >
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        selectedNode.domain === "work" ? "bg-apple-blue" : "bg-apple-purple"
-                      }`}
-                    />
-                    {selectedNode.domain === "work" ? "Work" : "Personal"} ·{" "}
-                    {selectedNode.kind === "project" ? "Auto-Project" : "Thought"}
-                  </span>
-                  <h3 className="mt-1 text-sm font-semibold text-ink-primary">
-                    {selectedNode.label}
-                  </h3>
+                  {selectedThought ? (
+                    <>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                          selectedThought.domain === "work"
+                            ? "text-apple-blue"
+                            : "text-apple-purple"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            selectedThought.domain === "work"
+                              ? "bg-apple-blue"
+                              : "bg-apple-purple"
+                          }`}
+                        />
+                        {selectedThought.domain === "work" ? "Work" : "Personal"} ·{" "}
+                        {selectedThought.thought.project_name}
+                      </span>
+                      <h3 className="mt-1 text-sm font-semibold text-ink-primary">
+                        {selectedThought.thought.title}
+                      </h3>
+                    </>
+                  ) : selectedCluster ? (
+                    <>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                          selectedCluster.domain === "work"
+                            ? "text-apple-blue"
+                            : "text-apple-purple"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            selectedCluster.domain === "work"
+                              ? "bg-apple-blue"
+                              : "bg-apple-purple"
+                          }`}
+                        />
+                        {selectedCluster.domain === "work" ? "Work" : "Personal"} · Project Hub
+                      </span>
+                      <h3 className="mt-1 text-sm font-semibold text-ink-primary">
+                        {selectedCluster.name}
+                      </h3>
+                    </>
+                  ) : null}
                 </div>
                 <button
                   type="button"
@@ -280,14 +525,14 @@ export function ThoughtGraph({
                 </button>
               </div>
 
-              {selectedNode.thought && (
-                <div className="mt-2 space-y-3">
+              {selectedThought && (
+                <div className="mt-2.5 space-y-3">
                   <p className="text-xs leading-relaxed text-ink-secondary">
-                    {selectedNode.thought.summary}
+                    {selectedThought.thought.summary}
                   </p>
-                  {selectedNode.thought.related_tags?.length ? (
+                  {selectedThought.thought.related_tags?.length ? (
                     <div className="flex flex-wrap gap-1.5">
-                      {selectedNode.thought.related_tags.map((tag) => (
+                      {selectedThought.thought.related_tags.map((tag) => (
                         <span
                           key={tag}
                           className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-medium text-ink-secondary"
@@ -302,24 +547,50 @@ export function ThoughtGraph({
                       type="button"
                       onClick={() =>
                         onStartSprint(
-                          selectedNode.thought!,
-                          selectedNode.thought!.micro_tasks?.find((m) => !m.done)?.id
+                          selectedThought.thought,
+                          selectedThought.thought.micro_tasks?.find((m) => !m.done)?.id
                         )
                       }
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-apple-blue px-3 py-1.5 text-xs font-medium text-white hover:bg-apple-blueHover"
                     >
-                      <Clock className="h-3.5 w-3.5" />
+                      <Play className="h-3 w-3 fill-current" />
                       Start Sprint
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDownloadIcs(selectedNode.thought!)}
+                      onClick={() => onDownloadIcs(selectedThought.thought)}
                       className="inline-flex items-center justify-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-black/[0.07]"
                     >
                       <Calendar className="h-3.5 w-3.5" />
                       .ics
                     </button>
                   </div>
+                </div>
+              )}
+
+              {selectedCluster && (
+                <div className="mt-2.5 space-y-2">
+                  <p className="text-xs text-ink-secondary">
+                    {selectedCluster.items.length} connected thoughts ·{" "}
+                    {selectedCluster.doneSprints}/{selectedCluster.totalSprints} sprints completed
+                  </p>
+                  <ul className="space-y-1">
+                    {selectedCluster.items.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(item.id)}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-ink-primary hover:bg-subtle"
+                        >
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: INTENT_DOT[item.intent] || "#0071E3" }}
+                          />
+                          <span className="truncate">{item.title}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </motion.div>
