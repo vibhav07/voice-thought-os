@@ -81,3 +81,9 @@ create policy "stats_update_own" on public.gamification_stats
 drop policy if exists "stats_delete_own" on public.gamification_stats;
 create policy "stats_delete_own" on public.gamification_stats
   for delete using (auth.uid() = user_id);
+
+-- Grant table privileges to authenticated users (RLS still enforces per-user isolation)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.thoughts to authenticated;
+grant select, insert, update, delete on public.user_preferences to authenticated;
+grant select, insert, update, delete on public.gamification_stats to authenticated;
