@@ -1,9 +1,9 @@
 // Supabase Edge Function: route-thought
 // Splits a single messy spoken transcript into 1..N structured ThoughtOS items.
 // Provider priority:
-//   1. GROQ_API_KEY (llama-3.1-8b-instant, ultra-fast free tier)
-//   2. GEMINI_API_KEY (gemini-2.0-flash, free tier)
-//   3. Embedded deterministic clause splitter fallback (zero-key safe)
+//   1. GEMINI_API_KEY (gemini-2.5-flash-lite, default primary)
+//   2. GROQ_API_KEY (openai/gpt-oss-20b, fallback)
+//   3. Embedded deterministic generative fallback (zero-key safe)
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -337,7 +337,7 @@ async function callGroq(prompt: string, apiKey: string): Promise<RawThoughtItem[
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "llama-3.1-8b-instant",
+      model: "openai/gpt-oss-20b",
       temperature: 0.1,
       response_format: { type: "json_object" },
       messages: [
