@@ -20,6 +20,7 @@ interface ThoughtCardProps {
   thought: Thought;
   index: number;
   cookiesCompleted: number;
+  isJustArrived?: boolean;
   onUpdate: (updated: Thought) => void;
   onDelete: (id: string) => void;
   onExportMarkdown: (thought: Thought) => void;
@@ -41,6 +42,7 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
   {
     thought,
     cookiesCompleted,
+    isJustArrived = false,
     onUpdate,
     onDelete,
     onExportMarkdown,
@@ -96,7 +98,13 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
       }}
       data-testid="thought-card"
       data-intent={thought.intent}
-      className="apple-card flex flex-col rounded-[24px] p-6 transition-shadow duration-300"
+      className={`apple-card flex flex-col rounded-[24px] p-6 transition-all duration-700 ${
+        isJustArrived
+          ? isWork
+            ? "ring-2 ring-apple-blue/30 shadow-[0_8px_32px_rgba(0,113,227,0.12)]"
+            : "ring-2 ring-apple-purple/30 shadow-[0_8px_32px_rgba(175,82,222,0.12)]"
+          : ""
+      }`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">

@@ -1,25 +1,25 @@
-import { useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Mic, Square, X, Sparkles, Volume2 } from "lucide-react";
-import type { Thought } from "../types";
+import type { LifeProfile, Thought } from "../types";
+import {
+  buildStreamPreviewCards,
+  extractSpeechSegments,
+  tokenizeWords,
+  type PreviewCard,
+  type SpeechRecognitionLike,
+  type StreamWord,
+} from "../lib/speechStream";
+import { VoiceWordStream, type StreamPhase } from "./VoiceWordStream";
 
 interface DriveModeProps {
   open: boolean;
   simulateTranscripts: string[];
   onCapture: (transcript: string) => Promise<Thought[]>;
   onClose: () => void;
+  existingProjects?: string[];
+  userProfile?: LifeProfile;
 }
-
-type SpeechRecognitionLike = {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((event: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
 
 function speak(text: string) {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -39,22 +39,110 @@ export function DriveMode({
   simulateTranscripts,
   onCapture,
   onClose,
+  existingProjects = [],
+  userProfile,
 }: DriveModeProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [listening, setListening] = useState(false);
+  const [speechActive, setSpeechActive] = useState(false);
+  const [phase, setPhase] = useState<StreamPhase>("idle");
+  const [streamWords, setStreamWords] = useState<StreamWord[]>([]);
+  const [previewCards, setPreviewCards] = useState<PreviewCard[]>([]);
+  const [isRouting, setIsRouting] = useState(false);
   const [status, setStatus] = useState("Tap anywhere to speak");
   const [lastReply, setLastReply] = useState("");
   const [simIdx, setSimIdx] = useState(0);
+
   const recRef = useRef<SpeechRecognitionLike | null>(null);
-  const transcriptRef = useRef("");
+  const latestFinalRef = useRef("");
+  const latestInterimRef = useRef("");
+  const submittedRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const lastPreviewAtRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
+  const isMountedRef = useRef(true);
+
+  const clearTimers = () => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+  };
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      if (isMountedRef.current) fn();
+    }, ms);
+    timersRef.current.push(id);
+    return id;
+  };
+
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => {
+      scheduleTimeout(resolve, ms);
+    });
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearTimers();
+      try {
+        recRef.current?.abort?.();
+      } catch {
+        // Ignore
+      }
+    };
+  }, []);
+
+  const resetStream = () => {
+    setPhase("idle");
+    setStreamWords([]);
+    setPreviewCards([]);
+    setSpeechActive(false);
+    latestFinalRef.current = "";
+    latestInterimRef.current = "";
+    submittedRef.current = false;
+  };
 
   const finalize = async (text: string) => {
     const clean = text.trim();
     if (!clean) {
+      resetStream();
       setStatus("Didn’t catch that. Tap to try again.");
       return;
     }
-    setStatus("Organizing…");
-    const saved = await onCapture(clean);
+    if (submittedRef.current) return;
+    submittedRef.current = true;
+    clearTimers();
+
+    const finalWords = tokenizeWords(clean, "");
+    const cards = buildStreamPreviewCards(clean, existingProjects, userProfile);
+    setStreamWords(finalWords);
+    setPreviewCards(cards);
+    setPhase("absorbing");
+    setIsRouting(true);
+    setStatus("Shaping into cards…");
+
+    const absorbDurationMs = prefersReducedMotion
+      ? 160
+      : Math.min(920, 480 + finalWords.length * 22);
+
+    const capturePromise = onCapture(clean);
+    const [saved] = await Promise.all([
+      capturePromise.catch(() => [] as Thought[]),
+      wait(absorbDurationMs),
+    ]);
+    if (!isMountedRef.current) return;
+
+    setIsRouting(false);
+    setPhase("dissolving");
+    await wait(prefersReducedMotion ? 100 : 260);
+    if (!isMountedRef.current) return;
+
+    resetStream();
+
     if (saved.length > 1) {
       const uniqueProjects = new Set(saved.map((t) => t.project_name || t.project_tag)).size;
       const msg = `Split into ${saved.length} items across ${uniqueProjects} project${uniqueProjects === 1 ? "" : "s"}.`;
@@ -76,12 +164,22 @@ export function DriveMode({
 
   const toggle = () => {
     if (listening) {
-      recRef.current?.stop();
+      const captured = [latestFinalRef.current, latestInterimRef.current]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+      try {
+        recRef.current?.stop();
+      } catch {
+        // Ignore
+      }
       setListening(false);
-      void finalize(transcriptRef.current);
-      transcriptRef.current = "";
+      setSpeechActive(false);
+      void finalize(captured);
       return;
     }
+
+    if (phase === "absorbing" || phase === "dissolving" || isRouting) return;
 
     const win = window as Window & {
       SpeechRecognition?: new () => SpeechRecognitionLike;
@@ -94,39 +192,133 @@ export function DriveMode({
     }
 
     try {
+      clearTimers();
+      latestFinalRef.current = "";
+      latestInterimRef.current = "";
+      submittedRef.current = false;
+      cancelledRef.current = false;
+      lastPreviewAtRef.current = 0;
+
       const rec = new SpeechRec();
       rec.continuous = true;
       rec.interimResults = true;
+      rec.maxAlternatives = 1;
       rec.lang = "en-US";
-      transcriptRef.current = "";
-      rec.onresult = (event) => {
-        let full = "";
-        for (let i = 0; i < event.results.length; i++) {
-          full += event.results[i][0].transcript + " ";
-        }
-        transcriptRef.current = full.trim();
-        setStatus(full.trim() || "Listening…");
+
+      rec.onaudiostart = () => {
+        if (isMountedRef.current) setSpeechActive(true);
       };
+      rec.onsoundstart = () => {
+        if (isMountedRef.current) setSpeechActive(true);
+      };
+      rec.onspeechstart = () => {
+        if (isMountedRef.current) setSpeechActive(true);
+      };
+
+      rec.onresult = (event) => {
+        const { finalText, interimText, fullText } = extractSpeechSegments(event.results);
+        latestFinalRef.current = finalText;
+        latestInterimRef.current = interimText;
+        const words = tokenizeWords(finalText, interimText);
+        setStreamWords(words);
+        setSpeechActive(true);
+        if (words.length > 0) setStatus("Listening… tap again when done");
+
+        const now = performance.now();
+        if (words.length >= 2 && now - lastPreviewAtRef.current >= 100) {
+          lastPreviewAtRef.current = now;
+          setPreviewCards(buildStreamPreviewCards(fullText, existingProjects, userProfile));
+        }
+      };
+
       rec.onerror = () => {
         setListening(false);
-        setStatus("Mic blocked — tap Simulate Drive Note below.");
+        setSpeechActive(false);
+        if (!submittedRef.current && !cancelledRef.current) {
+          setPhase("idle");
+          setStatus("Mic blocked — tap Simulate Drive Note below.");
+        }
       };
-      rec.onend = () => setListening(false);
+
+      rec.onend = () => {
+        setListening(false);
+        setSpeechActive(false);
+        if (cancelledRef.current || submittedRef.current) return;
+        const captured = [latestFinalRef.current, latestInterimRef.current]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+        if (captured) {
+          void finalize(captured);
+        } else {
+          setPhase("idle");
+        }
+      };
+
       recRef.current = rec;
-      rec.start();
+      setStreamWords([]);
+      setPreviewCards([]);
+      setPhase("streaming");
+      setSpeechActive(false);
       setListening(true);
       setStatus("Listening… tap again when done.");
+      rec.start();
     } catch {
       setListening(false);
+      setSpeechActive(false);
+      setPhase("idle");
       setStatus("Could not start mic.");
     }
   };
 
-  const simulateDrive = async () => {
+  const simulateDrive = () => {
+    if (
+      phase === "absorbing" ||
+      phase === "dissolving" ||
+      isRouting ||
+      simulateTranscripts.length === 0
+    ) {
+      return;
+    }
+    clearTimers();
     const sample = simulateTranscripts[simIdx % simulateTranscripts.length];
     setSimIdx((i) => i + 1);
-    setStatus(`“${sample}”`);
-    await finalize(sample);
+    const sampleWords = sample.trim().split(/\s+/).filter(Boolean);
+    if (sampleWords.length === 0) return;
+
+    submittedRef.current = false;
+    cancelledRef.current = false;
+    setPhase("streaming");
+    setStreamWords([]);
+    setPreviewCards([]);
+    setStatus("Streaming…");
+
+    const interval = Math.max(
+      32,
+      Math.min(62, Math.floor(820 / Math.max(1, sampleWords.length)))
+    );
+
+    sampleWords.forEach((_, idx) => {
+      const count = idx + 1;
+      scheduleTimeout(() => {
+        const finalCount = Math.max(0, count - 2);
+        const finalPart = sampleWords.slice(0, finalCount).join(" ");
+        const interimPart = sampleWords.slice(finalCount, count).join(" ");
+        const fullSoFar = sampleWords.slice(0, count).join(" ");
+
+        latestFinalRef.current = finalPart;
+        latestInterimRef.current = interimPart;
+        setStreamWords(tokenizeWords(finalPart, interimPart));
+        setSpeechActive(true);
+
+        if (count === 2 || count % 4 === 0 || count === sampleWords.length) {
+          setPreviewCards(buildStreamPreviewCards(fullSoFar, existingProjects, userProfile));
+        }
+        if (count === sampleWords.length) {
+          void finalize(sample);
+        }
+      }, idx * interval);
+    });
   };
 
   return (
@@ -147,8 +339,15 @@ export function DriveMode({
             <button
               type="button"
               onClick={() => {
-                recRef.current?.stop();
+                clearTimers();
+                cancelledRef.current = true;
+                try {
+                  recRef.current?.abort?.();
+                } catch {
+                  // Ignore
+                }
                 setListening(false);
+                resetStream();
                 onClose();
               }}
               className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-xs font-medium text-white hover:bg-white/20"
@@ -158,8 +357,8 @@ export function DriveMode({
             </button>
           </div>
 
-          {/* Giant Tap-Anywhere Mic */}
-          <div className="flex flex-col items-center text-center">
+          {/* Giant Tap-Anywhere Mic + Dark OLED Word Stream */}
+          <div className="flex w-full max-w-2xl flex-col items-center text-center">
             <motion.button
               type="button"
               onClick={toggle}
@@ -178,10 +377,22 @@ export function DriveMode({
               )}
             </motion.button>
 
-            <p className="mt-8 max-w-md text-2xl font-semibold leading-snug tracking-[-0.02em] text-white">
+            <p className="mt-7 max-w-md text-xl font-semibold leading-snug tracking-[-0.02em] text-white">
               {status}
             </p>
-            {lastReply && (
+
+            <div className="mt-2 w-full">
+              <VoiceWordStream
+                phase={phase}
+                words={streamWords}
+                previewCards={previewCards}
+                isRouting={isRouting}
+                speechActive={speechActive}
+                theme="dark"
+              />
+            </div>
+
+            {lastReply && phase === "idle" && (
               <p className="mt-3 max-w-md text-sm text-apple-green">{lastReply}</p>
             )}
           </div>
@@ -189,8 +400,9 @@ export function DriveMode({
           {/* Bottom Simulate Action */}
           <button
             type="button"
-            onClick={() => void simulateDrive()}
-            className="inline-flex items-center gap-2 rounded-full bg-white/12 px-5 py-2.5 text-xs font-medium text-white hover:bg-white/20 transition"
+            onClick={simulateDrive}
+            disabled={phase === "absorbing" || phase === "dissolving" || isRouting}
+            className="inline-flex items-center gap-2 rounded-full bg-white/12 px-5 py-2.5 text-xs font-medium text-white hover:bg-white/20 disabled:opacity-50 transition"
           >
             <Sparkles className="h-3.5 w-3.5 text-apple-blue" />
             Simulate Drive Note

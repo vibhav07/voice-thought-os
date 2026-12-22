@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Flame, Sparkles, Dices, Heart } from "lucide-react";
+import { Flame, Sparkles, Dices, Heart, Check } from "lucide-react";
 import type { GamificationStats, UserPreferences } from "../types";
 
 interface FocusRingsProps {
@@ -56,6 +56,7 @@ export function FocusRings({
   const capturePct = stats.today_captures / Math.max(1, prefs.daily_capture_goal);
   const focusPct = stats.today_focus_min / Math.max(1, prefs.daily_focus_goal_min);
   const shippedPct = stats.today_shipped / Math.max(1, prefs.daily_shipped_goal);
+  const captureGoalMet = stats.today_captures >= prefs.daily_capture_goal;
   const level = Math.floor(stats.xp / 250) + 1;
 
   return (
@@ -90,8 +91,16 @@ export function FocusRings({
             <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary">
               <span className="h-2 w-2 rounded-full bg-apple-orange" />
               Capture{" "}
-              <span className="tabular-nums text-ink-secondary">
+              <span className="inline-flex items-center gap-1 tabular-nums text-ink-secondary">
                 {stats.today_captures}/{prefs.daily_capture_goal}
+                {captureGoalMet && (
+                  <span
+                    className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-apple-green/15 text-[#248A3D]"
+                    title="Daily capture goal reached"
+                  >
+                    <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                  </span>
+                )}
               </span>
             </span>
             <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary">

@@ -1,44 +1,181 @@
-import { useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Mic, Square, ArrowUp, Sparkles, Paperclip, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { Mic, ArrowUp, Sparkles, Paperclip, Loader2 } from "lucide-react";
+import type { LifeProfile } from "../types";
+import {
+  buildStreamPreviewCards,
+  extractSpeechSegments,
+  tokenizeWords,
+  type PreviewCard,
+  type SpeechRecognitionLike,
+  type StreamWord,
+} from "../lib/speechStream";
+import { VoiceWordStream, type StreamPhase } from "./VoiceWordStream";
 
 interface VoiceCaptureProps {
   onCapture: (transcript: string) => Promise<void>;
   simulateTranscripts: string[];
   isRouting: boolean;
   demoMode: boolean;
+  existingProjects?: string[];
+  userProfile?: LifeProfile;
 }
 
-type SpeechRecognitionLike = {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((event: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
+const ORB_EQ_BARS = [
+  { id: 0, base: 10, max: 24, mul: 1.0 },
+  { id: 1, base: 14, max: 38, mul: 1.15 },
+  { id: 2, base: 18, max: 46, mul: 1.25 },
+  { id: 3, base: 14, max: 36, mul: 1.1 },
+  { id: 4, base: 10, max: 26, mul: 0.95 },
+];
 
 export function VoiceCapture({
   onCapture,
   simulateTranscripts,
   isRouting,
   demoMode,
+  existingProjects = [],
+  userProfile,
 }: VoiceCaptureProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [transcript, setTranscript] = useState("");
   const [isListening, setIsListening] = useState(false);
+  const [speechActive, setSpeechActive] = useState(false);
+  const [wordPulseTick, setWordPulseTick] = useState(0);
+  const [phase, setPhase] = useState<StreamPhase>("idle");
+  const [streamWords, setStreamWords] = useState<StreamWord[]>([]);
+  const [previewCards, setPreviewCards] = useState<PreviewCard[]>([]);
   const [micNote, setMicNote] = useState("");
   const [simIndex, setSimIndex] = useState(0);
+
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const latestFinalRef = useRef("");
+  const latestInterimRef = useRef("");
+  const manualStopRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const submittedRef = useRef(false);
+  const lastPreviewAtRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
+  const isMountedRef = useRef(true);
+
+  const clearTimers = () => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+  };
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      if (isMountedRef.current) fn();
+    }, ms);
+    timersRef.current.push(id);
+    return id;
+  };
+
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => {
+      scheduleTimeout(resolve, ms);
+    });
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearTimers();
+      try {
+        recognitionRef.current?.abort?.();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
+
+  const resetStreamState = () => {
+    setPhase("idle");
+    setStreamWords([]);
+    setPreviewCards([]);
+    setTranscript("");
+    setMicNote("");
+    setSpeechActive(false);
+    latestFinalRef.current = "";
+    latestInterimRef.current = "";
+    submittedRef.current = false;
+  };
+
+  const runAbsorbAndCapture = async (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean || submittedRef.current) return;
+    submittedRef.current = true;
+    clearTimers();
+
+    const finalWords = tokenizeWords(clean, "");
+    const cards = buildStreamPreviewCards(clean, existingProjects, userProfile);
+
+    setStreamWords(finalWords);
+    setPreviewCards(cards);
+    setPhase("absorbing");
+    setMicNote("");
+
+    // Fire capture immediately in parallel so DB/UI never waits on the animation
+    const capturePromise = onCapture(clean).catch(() => undefined);
+    const absorbDurationMs = prefersReducedMotion
+      ? 160
+      : Math.min(920, 480 + finalWords.length * 22);
+
+    await Promise.all([capturePromise, wait(absorbDurationMs)]);
+    if (!isMountedRef.current) return;
+
+    setPhase("dissolving");
+    await wait(prefersReducedMotion ? 100 : 260);
+    if (!isMountedRef.current) return;
+
+    resetStreamState();
+  };
+
+  const commitListening = () => {
+    manualStopRef.current = true;
+    const captured = [latestFinalRef.current, latestInterimRef.current]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore stop errors
+    }
+    setIsListening(false);
+    setSpeechActive(false);
+
+    if (captured && !submittedRef.current) {
+      void runAbsorbAndCapture(captured);
+    } else if (!captured) {
+      resetStreamState();
+    }
+  };
+
+  const cancelListening = () => {
+    clearTimers();
+    cancelledRef.current = true;
+    manualStopRef.current = true;
+    try {
+      if (recognitionRef.current?.abort) recognitionRef.current.abort();
+      else recognitionRef.current?.stop();
+    } catch {
+      // Ignore abort errors
+    }
+    setIsListening(false);
+    resetStreamState();
+  };
 
   const toggleMic = () => {
     if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
+      commitListening();
       return;
     }
+    if (phase === "absorbing" || phase === "dissolving" || isRouting) return;
 
     const win = window as Window & {
       SpeechRecognition?: new () => SpeechRecognitionLike;
@@ -52,48 +189,166 @@ export function VoiceCapture({
     }
 
     try {
+      clearTimers();
+      latestFinalRef.current = "";
+      latestInterimRef.current = "";
+      manualStopRef.current = false;
+      cancelledRef.current = false;
+      submittedRef.current = false;
+      lastPreviewAtRef.current = 0;
+
       const rec = new SpeechRec();
       rec.continuous = true;
       rec.interimResults = true;
+      rec.maxAlternatives = 1;
       rec.lang = "en-US";
-      rec.onresult = (event) => {
-        let full = "";
-        for (let i = 0; i < event.results.length; i++) {
-          full += event.results[i][0].transcript + " ";
-        }
-        setTranscript(full.trim());
+
+      rec.onaudiostart = () => {
+        if (isMountedRef.current) setSpeechActive(true);
       };
+      rec.onsoundstart = () => {
+        if (isMountedRef.current) setSpeechActive(true);
+      };
+      rec.onspeechstart = () => {
+        if (isMountedRef.current) setSpeechActive(true);
+      };
+
+      rec.onresult = (event) => {
+        const { finalText, interimText, fullText } = extractSpeechSegments(event.results);
+        latestFinalRef.current = finalText;
+        latestInterimRef.current = interimText;
+
+        const words = tokenizeWords(finalText, interimText);
+        setStreamWords(words);
+        setSpeechActive(true);
+        setWordPulseTick((t) => t + 1);
+
+        const now = performance.now();
+        if (words.length >= 2 && now - lastPreviewAtRef.current >= 100) {
+          lastPreviewAtRef.current = now;
+          setPreviewCards(buildStreamPreviewCards(fullText, existingProjects, userProfile));
+        }
+      };
+
       rec.onerror = () => {
         setIsListening(false);
-        setMicNote("Mic blocked — type below or tap Simulate.");
+        setSpeechActive(false);
+        if (!submittedRef.current && !cancelledRef.current) {
+          setPhase("idle");
+          setMicNote("Mic blocked — type below or tap Simulate.");
+        }
       };
-      rec.onend = () => setIsListening(false);
+
+      rec.onend = () => {
+        setIsListening(false);
+        setSpeechActive(false);
+        if (cancelledRef.current || submittedRef.current) return;
+        const captured = [latestFinalRef.current, latestInterimRef.current]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+        if (captured) {
+          void runAbsorbAndCapture(captured);
+        } else {
+          setPhase("idle");
+          setMicNote("");
+        }
+      };
+
       recognitionRef.current = rec;
-      rec.start();
+      setStreamWords([]);
+      setPreviewCards([]);
+      setTranscript("");
+      setPhase("streaming");
+      setSpeechActive(false);
       setIsListening(true);
-      setMicNote("Listening… tap again when done");
+      setMicNote("Listening… tap orb or Done when finished");
+      rec.start();
     } catch {
       setIsListening(false);
+      setSpeechActive(false);
+      setPhase("idle");
       setMicNote("Unable to start mic.");
     }
   };
 
   const handleSubmit = async () => {
     const trimmed = transcript.trim();
-    if (!trimmed || isRouting) return;
-    await onCapture(trimmed);
-    setTranscript("");
-    setMicNote("");
+    if (!trimmed || isRouting || phase === "absorbing" || phase === "dissolving") return;
+    if (isListening) {
+      commitListening();
+      return;
+    }
+    submittedRef.current = false;
+    await runAbsorbAndCapture(trimmed);
   };
 
-  const handleSimulate = async () => {
-    if (isRouting || simulateTranscripts.length === 0) return;
+  const handleSimulate = () => {
+    if (
+      isRouting ||
+      phase === "absorbing" ||
+      phase === "dissolving" ||
+      simulateTranscripts.length === 0
+    ) {
+      return;
+    }
+    clearTimers();
+    if (isListening) {
+      cancelledRef.current = true;
+      try {
+        recognitionRef.current?.abort?.();
+      } catch {
+        // Ignore
+      }
+      setIsListening(false);
+    }
+
     const sample = simulateTranscripts[simIndex % simulateTranscripts.length];
     setSimIndex((i) => i + 1);
-    setTranscript(sample);
-    await onCapture(sample);
+
+    const sampleWords = sample.trim().split(/\s+/).filter(Boolean);
+    if (sampleWords.length === 0) return;
+
+    submittedRef.current = false;
+    cancelledRef.current = false;
+    latestFinalRef.current = "";
+    latestInterimRef.current = "";
+
+    setPhase("streaming");
+    setStreamWords([]);
+    setPreviewCards([]);
     setTranscript("");
-    setMicNote("");
+    setMicNote("Streaming voice…");
+
+    // Stream words at a fluid, readable cadence (~820ms total) so pills materialize live
+    const interval = Math.max(
+      32,
+      Math.min(62, Math.floor(820 / Math.max(1, sampleWords.length)))
+    );
+
+    sampleWords.forEach((_, idx) => {
+      const count = idx + 1;
+      scheduleTimeout(() => {
+        const finalCount = Math.max(0, count - 2);
+        const finalPart = sampleWords.slice(0, finalCount).join(" ");
+        const interimPart = sampleWords.slice(finalCount, count).join(" ");
+        const fullSoFar = sampleWords.slice(0, count).join(" ");
+
+        latestFinalRef.current = finalPart;
+        latestInterimRef.current = interimPart;
+        setStreamWords(tokenizeWords(finalPart, interimPart));
+        setSpeechActive(true);
+        setWordPulseTick((t) => t + 1);
+
+        if (count === 2 || count % 4 === 0 || count === sampleWords.length) {
+          setPreviewCards(buildStreamPreviewCards(fullSoFar, existingProjects, userProfile));
+        }
+
+        if (count === sampleWords.length) {
+          void runAbsorbAndCapture(sample);
+        }
+      }, idx * interval);
+    });
   };
 
   const handleAudioUpload = (file: File | undefined) => {
@@ -106,12 +361,14 @@ export function VoiceCapture({
     setMicNote(`Attached ${file.name}`);
   };
 
+  const isBusyAnimating = phase === "absorbing" || phase === "dissolving";
+
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ opacity: { duration: 0.25 }, y: { type: "spring", stiffness: 280, damping: 26 } }}
-      className="mx-auto flex max-w-md flex-col items-center pt-10 pb-6 sm:pt-14 sm:pb-8"
+      className="mx-auto flex max-w-2xl flex-col items-center pt-10 pb-6 sm:pt-14 sm:pb-8"
     >
       {/* Centered Giant Tactile Mic Orb with Concentric Breathing Halos */}
       <div className="relative flex h-48 w-48 items-center justify-center">
@@ -121,7 +378,7 @@ export function VoiceCapture({
           animate={
             isListening
               ? { scale: [1, 1.38, 1], opacity: [0.35, 0.08, 0.35] }
-              : isRouting
+              : isRouting || isBusyAnimating
                 ? { scale: [1, 1.22, 1], opacity: [0.32, 0.14, 0.32] }
                 : { scale: [1, 1.14, 1], opacity: [0.16, 0.06, 0.16] }
           }
@@ -163,10 +420,34 @@ export function VoiceCapture({
               : "bg-gradient-to-b from-[#1A88FF] to-[#0071E3] hover:from-[#2992FF] hover:to-[#0077ED]"
           }`}
         >
-          {isRouting ? (
+          {isListening ? (
+            <div className="flex h-12 items-center justify-center gap-1.5" aria-hidden="true">
+              {ORB_EQ_BARS.map((bar) => {
+                const cadenceBoost = speechActive
+                  ? ((wordPulseTick + bar.id) % 3) * 0.18 + 0.85
+                  : 0.45;
+                const peakH = Math.min(48, Math.round(bar.max * cadenceBoost));
+                return (
+                  <motion.span
+                    key={bar.id}
+                    animate={
+                      prefersReducedMotion
+                        ? { height: bar.base }
+                        : { height: [bar.base, peakH, bar.base] }
+                    }
+                    transition={{
+                      duration: speechActive ? 0.38 : 0.9,
+                      repeat: Infinity,
+                      ease: "easeInOut",
+                      delay: bar.id * 0.06,
+                    }}
+                    className="w-1.5 rounded-full bg-white"
+                  />
+                );
+              })}
+            </div>
+          ) : isRouting || isBusyAnimating ? (
             <Loader2 className="h-10 w-10 animate-spin" strokeWidth={2.2} />
-          ) : isListening ? (
-            <Square className="h-8 w-8 fill-current" />
           ) : (
             <Mic className="h-11 w-11" strokeWidth={2} />
           )}
@@ -176,7 +457,17 @@ export function VoiceCapture({
       {/* Tiny calm status label */}
       <AnimatePresence mode="wait">
         <motion.p
-          key={isRouting ? "routing" : isListening ? "listening" : micNote || "idle"}
+          key={
+            phase === "absorbing"
+              ? "absorbing"
+              : phase === "dissolving"
+                ? "dissolving"
+                : isRouting
+                  ? "routing"
+                  : isListening
+                    ? "listening"
+                    : micNote || "idle"
+          }
           initial={{ opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -4 }}
@@ -184,16 +475,32 @@ export function VoiceCapture({
           className="mt-1 h-5 text-[13px] font-medium text-ink-secondary"
           role="status"
         >
-          {isRouting
-            ? "Organizing your thought…"
-            : isListening
-              ? "Listening…"
-              : micNote || "Tap to speak"}
+          {phase === "absorbing"
+            ? "Shaping into cards…"
+            : phase === "dissolving"
+              ? "Added to inbox"
+              : isRouting
+                ? "Organizing your thought…"
+                : isListening
+                  ? "Listening…"
+                  : micNote || "Tap to speak"}
         </motion.p>
       </AnimatePresence>
 
+      {/* Live Kinetic Word Stream & Preview Card Pills */}
+      <VoiceWordStream
+        phase={phase}
+        words={streamWords}
+        previewCards={previewCards}
+        isRouting={isRouting}
+        speechActive={speechActive}
+        theme="light"
+        onCommitNow={isListening ? commitListening : undefined}
+        onCancel={isListening ? cancelListening : undefined}
+      />
+
       {/* Compact Single-Line Pill Input */}
-      <div className="mt-5 flex w-full items-center gap-2 rounded-full border border-black/[0.06] bg-white py-1.5 pl-4 pr-1.5 shadow-apple-sm focus-within:ring-2 focus-within:ring-apple-blue/20 transition">
+      <div className="mt-5 flex w-full max-w-md items-center gap-2 rounded-full border border-black/[0.06] bg-white py-1.5 pl-4 pr-1.5 shadow-apple-sm focus-within:ring-2 focus-within:ring-apple-blue/20 transition">
         <input
           value={transcript}
           onChange={(e) => setTranscript(e.target.value)}
@@ -203,14 +510,21 @@ export function VoiceCapture({
               void handleSubmit();
             }
           }}
-          placeholder="Or type a thought…"
-          className="min-w-0 flex-1 bg-transparent text-[14px] text-ink-primary placeholder:text-ink-tertiary focus:outline-none"
+          placeholder={
+            phase === "absorbing" || phase === "dissolving"
+              ? "Shaping into cards…"
+              : isListening || phase === "streaming"
+                ? "Speaking live above…"
+                : "Or type a thought…"
+          }
+          disabled={isBusyAnimating}
+          className="min-w-0 flex-1 bg-transparent text-[14px] text-ink-primary placeholder:text-ink-tertiary focus:outline-none disabled:opacity-60"
         />
         <motion.button
           type="button"
           whileTap={{ scale: 0.9 }}
           onClick={() => void handleSubmit()}
-          disabled={!transcript.trim() || isRouting}
+          disabled={!transcript.trim() || isRouting || isBusyAnimating}
           aria-label="Send thought"
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-apple-blue text-white hover:bg-apple-blueHover disabled:bg-subtle disabled:text-ink-tertiary transition"
         >
@@ -224,7 +538,7 @@ export function VoiceCapture({
           type="button"
           whileTap={{ scale: 0.95 }}
           onClick={handleSimulate}
-          disabled={isRouting}
+          disabled={isRouting || isBusyAnimating}
           data-testid="simulate-voice-btn"
           className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-medium text-ink-primary border border-black/[0.06] shadow-[0_1px_4px_rgba(0,0,0,0.03)] hover:bg-subtle disabled:opacity-50 transition"
         >
