@@ -6,7 +6,7 @@ import type { LifeProfile, Thought, UserPreferences } from "../types";
 interface OnboardingFlowProps {
   displayName: string;
   initialPrefs: UserPreferences;
-  onCaptureInitialThought: (text: string) => Promise<Thought | null>;
+  onCaptureInitialThought: (text: string) => Promise<Thought[]>;
   onComplete: (nextPrefs: UserPreferences, bonusHp: number) => Promise<void>;
 }
 
@@ -107,7 +107,7 @@ export function OnboardingFlow({
     if (!clean || routing) return;
     setRouting(true);
     const saved = await onCaptureInitialThought(clean);
-    if (saved) setCaptured((prev) => [saved, ...prev]);
+    if (saved.length > 0) setCaptured((prev) => [...saved, ...prev]);
     setInput("");
     setRouting(false);
   };

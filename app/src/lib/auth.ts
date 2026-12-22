@@ -269,3 +269,60 @@ export function logoutSession(): void {
   }
   window.localStorage.removeItem(SESSION_KEY);
 }
+
+export async function requestPasswordReset(email: string): Promise<string> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    throw new Error("Please enter a valid email address.");
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error("Password reset emails require Supabase Cloud Sync.");
+  }
+  const redirectTo = `${window.location.origin}${window.location.pathname}`;
+  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo,
+  });
+  if (error) throw new Error(error.message);
+  return "Reset link sent! Check your inbox (and spam folder).";
+}
+
+export async function updateUserPassword(
+  newPassword: string
+): Promise<AuthSession | null> {
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error("Cloud sync is not configured.");
+  }
+  const { data, error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (error) throw new Error(error.message);
+
+  // Clean recovery tokens out of the URL hash
+  window.history.replaceState(null, "", window.location.pathname);
+
+  if (!data.user) return null;
+
+  const { data: prefsRow } = await supabase
+    .from("user_preferences")
+    .select("onboarded")
+    .eq("user_id", data.user.id)
+    .maybeSingle();
+
+  const metaName = (
+    data.user.user_metadata as { display_name?: string } | undefined
+  )?.display_name;
+  const email = data.user.email || "";
+  const session: AuthSession = {
+    userId: data.user.id,
+    username: email,
+    displayName: metaName || email.split("@")[0] || "User",
+    isDemo: false,
+    isCloud: true,
+    onboarded: Boolean(prefsRow?.onboarded),
+  };
+  saveSession(session);
+  return session;
+}

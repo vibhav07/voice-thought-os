@@ -1,8 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Check, Calendar, Sparkles, Clock, KeyRound } from "lucide-react";
+import { X, Check, Calendar, Sparkles, Clock, KeyRound, Cpu, Cloud, Zap, Download, Loader2 } from "lucide-react";
 import type { UserPreferences } from "../types";
 import { getSavedGeminiKey, setSavedGeminiKey } from "../lib/localRouter";
+import { getAiEngine, setAiEngine, type AiEngineMode } from "../lib/api";
+import {
+  getEdgeModelState,
+  preloadEdgeModel,
+  subscribeEdgeModelState,
+  type EdgeModelState,
+} from "../lib/edgeModel";
 
 interface PreferencesModalProps {
   open: boolean;
@@ -22,9 +29,16 @@ export function PreferencesModal({
   const [tab, setTab] = useState<"schedule" | "life">(initialTab);
   const [draft, setDraft] = useState<UserPreferences>(prefs);
   const [geminiKey, setGeminiKey] = useState<string>(() => getSavedGeminiKey());
+  const [aiEngine, setLocalAiEngine] = useState<AiEngineMode>(() => getAiEngine());
+  const [edgeState, setEdgeState] = useState<EdgeModelState>(() => getEdgeModelState());
+
+  useEffect(() => {
+    return subscribeEdgeModelState(setEdgeState);
+  }, []);
 
   const handleSave = () => {
     setSavedGeminiKey(geminiKey);
+    setAiEngine(aiEngine);
     onSave({
       ...draft,
       calibrated: tab === "life" ? true : draft.calibrated,
@@ -170,13 +184,116 @@ export function PreferencesModal({
                     </label>
                   </div>
 
+                  <div className="rounded-2xl bg-subtle/75 p-4 space-y-3 border border-black/[0.04]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary">
+                        <Cpu className="h-3.5 w-3.5 text-apple-blue" />
+                        AI Routing &amp; Multi-Thought Splitter
+                      </div>
+                      <span className="rounded-full bg-apple-blue/[0.1] px-2 py-0.5 text-[10px] font-semibold text-apple-blue">
+                        Splits lists
+                      </span>
+                    </div>
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      Choose how ThoughtOS splits rambling voice dumps into separate tasks, projects, and Dopamine Cookies.
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: "auto", label: "Auto (Best)", sub: "Cloud → Local → Instant", icon: Sparkles },
+                          { id: "supabase-edge", label: "Supabase Edge", sub: "Gemini Flash-Lite (Vault)", icon: Cloud },
+                          { id: "edge-local", label: "Local AI", sub: "Qwen2.5-0.5B on device", icon: Cpu },
+                          { id: "instant", label: "Instant", sub: "<2ms offline splitter", icon: Zap },
+                        ] as const
+                      ).map((opt) => {
+                        const active = aiEngine === opt.id;
+                        const Icon = opt.icon;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`ai-engine-${opt.id}`}
+                            onClick={() => setLocalAiEngine(opt.id)}
+                            className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                              active
+                                ? "border-apple-blue bg-white text-ink-primary shadow-sm"
+                                : "border-transparent bg-white/50 text-ink-secondary hover:bg-white"
+                            }`}
+                          >
+                            <Icon
+                              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                                active ? "text-apple-blue" : "text-ink-tertiary"
+                              }`}
+                            />
+                            <span className="min-w-0">
+                              <span className="block text-[11px] font-semibold leading-tight">
+                                {opt.label}
+                              </span>
+                              <span className="block text-[10px] text-ink-tertiary leading-tight">
+                                {opt.sub}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Optional Local Edge Model (SmolLM2-360M) Download Control */}
+                    <div className="rounded-xl border border-black/[0.06] bg-white p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-ink-primary">
+                            Qwen2.5-0.5B Edge Model (100% Offline)
+                          </p>
+                          <p className="truncate text-[10px] text-ink-tertiary">
+                            {edgeState.message}
+                          </p>
+                        </div>
+                        {edgeState.status === "ready" ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-apple-green/12 px-2.5 py-1 text-[10px] font-semibold text-[#248A3D]">
+                            <Check className="h-3 w-3" />
+                            Ready
+                          </span>
+                        ) : edgeState.status === "downloading" ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-apple-blue/10 px-2.5 py-1 text-[10px] font-semibold text-apple-blue">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            {edgeState.progress}%
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="download-edge-model-btn"
+                            onClick={() => void preloadEdgeModel()}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink-primary px-3 py-1.5 text-[10px] font-semibold text-white hover:bg-ink-body transition"
+                          >
+                            <Download className="h-3 w-3" />
+                            Download
+                          </button>
+                        )}
+                      </div>
+                      {edgeState.status === "downloading" && (
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-subtle">
+                          <div
+                            className="h-full rounded-full bg-apple-blue transition-all duration-300"
+                            style={{ width: `${edgeState.progress}%` }}
+                          />
+                        </div>
+                      )}
+                      {edgeState.status === "error" && (
+                        <p className="text-[10px] font-medium text-[#D70015]">
+                          {edgeState.message} — Instant &amp; Cloud engines still work.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="rounded-2xl bg-subtle/75 p-4 space-y-2 border border-black/[0.04]">
                     <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary">
                       <KeyRound className="h-3.5 w-3.5 text-apple-purple" />
                       Optional: Gemini Free-Tier Key (On-Device)
                     </div>
                     <p className="text-xs text-ink-secondary leading-relaxed">
-                      Stored strictly in your phone’s browser storage for live AI routing without a backend server. Leave blank to use the free built-in router.
+                      Stored strictly in your phone’s browser storage for live AI routing without a backend server. Leave blank to use Supabase Edge, Local AI, or Instant splitter.
                     </p>
                     <input
                       type="password"

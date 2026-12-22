@@ -23,9 +23,11 @@ import {
 } from "./db";
 import type {
   AppTab,
+  ExistingThoughtRef,
   GamificationStats,
   IntentType,
   LifeProfile,
+  RawTranscript,
   Thought,
   UserPreferences,
 } from "./types";
@@ -33,7 +35,7 @@ import {
   fetchDemoSamples,
   fetchHealth,
   pushToGoogleWorkspace,
-  routeTranscript,
+  routeTranscriptMulti,
 } from "./lib/api";
 import {
   getActiveSession,
@@ -44,18 +46,25 @@ import {
 import {
   deleteCloudThought,
   fetchCloudState,
+  supabase,
   upsertCloudPreferences,
   upsertCloudStats,
   upsertCloudThought,
 } from "./lib/supabase";
-import { exportAllThoughtsBundle, exportThoughtMarkdown } from "./lib/markdown";
+import {
+  exportAllThoughtsBundle,
+  exportRawTranscriptMarkdown,
+  exportThoughtMarkdown,
+} from "./lib/markdown";
 import { downloadCalendarInvite } from "./lib/ics";
 import { getCookieMeta, UNLOCK_30M_THRESHOLD } from "./lib/cookie";
+import { findMergeTarget, mergeThoughtIntoExisting } from "./lib/mergeThought";
 import { AuthPortal } from "./components/AuthPortal";
 import { OnboardingFlow } from "./components/OnboardingFlow";
 import { VoiceCapture } from "./components/VoiceCapture";
 import { FocusRings } from "./components/FocusRings";
 import { ThoughtCard } from "./components/ThoughtCard";
+import { RawTranscriptsView } from "./components/RawTranscriptsView";
 import { ThoughtGraph } from "./components/ThoughtGraph";
 import { DicePomodoro } from "./components/DicePomodoro";
 import { StructureLifeDeck } from "./components/StructureLifeDeck";
@@ -80,8 +89,13 @@ const DOCK_TABS: { id: AppTab; label: string; icon: typeof Mic }[] = [
 
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => getActiveSession());
+  const [recoveryMode, setRecoveryMode] = useState(
+    () => typeof window !== "undefined" && window.location.hash.includes("type=recovery")
+  );
   const [activeTab, setActiveTab] = useState<AppTab>("inbox");
+  const [captureView, setCaptureView] = useState<"ideas" | "raw">("ideas");
   const [thoughts, setThoughts] = useState<Thought[]>([]);
+  const [recordings, setRecordings] = useState<RawTranscript[]>([]);
   const [prefs, setPrefs] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [stats, setStats] = useState<GamificationStats>(DEFAULT_GAMIFICATION);
   const [simulateTranscripts, setSimulateTranscripts] = useState<string[]>(
@@ -93,7 +107,12 @@ export default function App() {
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [isRouting, setIsRouting] = useState(false);
-  const [toast, setToast] = useState<{ msg: string; undoId?: string } | null>(null);
+  const [toast, setToast] = useState<{
+    msg: string;
+    undoIds?: string[];
+    restoreSnapshots?: Thought[];
+    undoRecId?: string;
+  } | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefsTab, setPrefsTab] = useState<"schedule" | "life">("schedule");
   const [driveOpen, setDriveOpen] = useState(false);
@@ -106,12 +125,35 @@ export default function App() {
     [session?.userId]
   );
 
-  const showToast = (msg: string, undoId?: string) => {
-    setToast({ msg, undoId });
+  const showToast = (
+    msg: string,
+    undoIds?: string[],
+    restoreSnapshots?: Thought[],
+    undoRecId?: string
+  ) => {
+    setToast({ msg, undoIds, restoreSnapshots, undoRecId });
+    const hasUndo = Boolean(
+      (undoIds && undoIds.length > 0) ||
+        (restoreSnapshots && restoreSnapshots.length > 0)
+    );
     window.setTimeout(() => {
       setToast((curr) => (curr?.msg === msg ? null : curr));
-    }, undoId ? 5200 : 3200);
+    }, hasUndo ? 6200 : 3200);
   };
+
+  useEffect(() => {
+    if (!supabase) return;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setRecoveryMode(true);
+      }
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (!session || !userDb) return;
@@ -154,6 +196,13 @@ export default function App() {
         await userDb!.gamification.put(freshStats);
         if (mounted) setStats(freshStats);
       }
+
+      const existingRecs = await userDb!.recordings
+        .orderBy("created_at")
+        .reverse()
+        .toArray()
+        .catch(() => [] as RawTranscript[]);
+      if (mounted) setRecordings(existingRecs);
 
       if (session!.isCloud) {
         const cloud = await fetchCloudState(session!.userId).catch(() => null);
@@ -204,6 +253,36 @@ export default function App() {
     };
   }, [session, userDb]);
 
+  const allRecordings = useMemo(() => {
+    const byId = new Map<string, RawTranscript>();
+    for (const r of recordings) {
+      byId.set(r.id, r);
+    }
+    // Group any synced/legacy/demo thoughts that don't have a local RawTranscript row yet
+    const synthetic = new Map<string, RawTranscript>();
+    for (const t of thoughts) {
+      const rid = t.recording_id || `legacy-${t.id}`;
+      if (byId.has(rid)) continue;
+      const existing = synthetic.get(rid);
+      const text = t.recording_transcript || t.raw_transcript || t.summary || t.title;
+      if (existing) {
+        if (!existing.thought_ids.includes(t.id)) existing.thought_ids.push(t.id);
+        if (t.created_at < existing.created_at) existing.created_at = t.created_at;
+      } else {
+        synthetic.set(rid, {
+          id: rid,
+          created_at: t.created_at,
+          transcript: text,
+          engine: t.provider || "on-device-router",
+          thought_ids: [t.id],
+        });
+      }
+    }
+    return [...byId.values(), ...synthetic.values()].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at)
+    );
+  }, [recordings, thoughts]);
+
   const existingProjects = useMemo(() => {
     const names = new Set<string>();
     for (const t of thoughts) {
@@ -235,28 +314,163 @@ export default function App() {
     return next;
   };
 
-  const handleCapture = async (transcript: string): Promise<Thought | null> => {
-    if (!userDb) return null;
+  const formatToastProvider = (provider?: string): string => {
+    if (provider === "edge-qwen2.5") return " · Qwen2.5";
+    if (provider === "edge-smollm2") return " · Local AI";
+    if (provider === "supabase-edge-groq") return " · Groq AI";
+    if (provider === "supabase-edge-gemini") return " · Gemini Edge";
+    if (provider === "supabase-edge-fallback") return " · Edge Smart";
+    if (provider === "gemini-direct") return " · Gemini";
+    if (provider === "on-device-fallback") return " · Fallback";
+    return "";
+  };
+
+  const handleCapture = async (transcript: string): Promise<Thought[]> => {
+    if (!userDb) return [];
     setIsRouting(true);
+    const recordingId = `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     try {
-      const routed = await routeTranscript(transcript, {
+      const existingThoughtRefs: ExistingThoughtRef[] = thoughts.slice(0, 25).map((t) => ({
+        id: t.id,
+        title: t.title,
+        project_name: t.project_name || t.project_tag,
+        domain: t.domain === "work" ? "work" : "personal",
+        action_items: t.action_items || [],
+      }));
+
+      const routedList = await routeTranscriptMulti(transcript, {
         demoMode,
         user_profile: prefs.life_profile,
         existing_projects: existingProjects,
+        existing_thoughts: existingThoughtRefs,
+        recording_id: recordingId,
       });
-      const mergedInto = existingProjects.includes(routed.project_name || "");
-      await userDb.thoughts.put(routed);
-      if (session?.isCloud) void upsertCloudThought(session.userId, routed).catch(() => undefined);
-      setThoughts((prev) => [routed, ...prev]);
-      await bumpStats({ today_captures: 1, xp: 15, hp: 5 });
-      const domainLabel = routed.domain === "work" ? "Work" : "Personal";
-      showToast(
-        `${mergedInto ? "Merged into" : "Created"} ${domainLabel} · ${
-          routed.project_name || routed.project_tag
-        }`,
-        routed.id
-      );
-      return routed;
+      if (routedList.length === 0) return [];
+
+      // Smart merge: update matching existing cards in place instead of creating duplicates
+      const baselineById = new Map<string, Thought>();
+      for (const t of thoughts) baselineById.set(t.id, t);
+
+      const workingById = new Map<string, Thought>();
+      const restoreMap = new Map<string, Thought>();
+      const updatedMap = new Map<string, Thought>();
+      const createdList: Thought[] = [];
+      let totalAddedCookies = 0;
+
+      for (const rawItem of routedList) {
+        const stamped: Thought = {
+          ...rawItem,
+          recording_id: rawItem.recording_id || recordingId,
+          recording_transcript: rawItem.recording_transcript || transcript,
+        };
+        const targetRef = findMergeTarget(stamped, Array.from(baselineById.values()));
+        if (targetRef) {
+          const currentTarget = workingById.get(targetRef.id) || targetRef;
+          if (!restoreMap.has(targetRef.id)) {
+            restoreMap.set(targetRef.id, targetRef);
+          }
+          const { merged, addedCookies } = mergeThoughtIntoExisting(currentTarget, stamped);
+          workingById.set(targetRef.id, merged);
+          updatedMap.set(targetRef.id, merged);
+          totalAddedCookies += addedCookies;
+        } else {
+          createdList.push(stamped);
+        }
+      }
+
+      const updatedList = Array.from(updatedMap.values());
+      const restoreSnapshots = Array.from(restoreMap.values());
+      const persistedList = [...updatedList, ...createdList];
+
+      const rawRec: RawTranscript = {
+        id: recordingId,
+        created_at: new Date().toISOString(),
+        transcript,
+        engine: routedList[0].provider || "on-device-router",
+        thought_ids: persistedList.map((t) => t.id),
+      };
+
+      await Promise.all([
+        userDb.thoughts.bulkPut(persistedList),
+        userDb.recordings.put(rawRec),
+      ]);
+      if (session?.isCloud) {
+        await Promise.all(
+          persistedList.map((item) =>
+            upsertCloudThought(session.userId, item).catch(() => undefined)
+          )
+        );
+      }
+
+      setThoughts((prev) => {
+        const next = prev.map((t) => updatedMap.get(t.id) || t);
+        return createdList.length > 0 ? [...createdList, ...next] : next;
+      });
+      setRecordings((prev) => [rawRec, ...prev]);
+
+      const count = persistedList.length;
+      await bumpStats({
+        today_captures: count,
+        xp: Math.min(60, 15 * count),
+        hp: Math.min(20, 5 * count),
+      });
+
+      const undoIds = createdList.map((t) => t.id);
+      const providerTag = formatToastProvider(routedList[0].provider);
+      const cookieSuffix =
+        totalAddedCookies > 0
+          ? ` (+${totalAddedCookies} cookie${totalAddedCookies === 1 ? "" : "s"})`
+          : "";
+
+      if (updatedList.length > 0 && createdList.length === 0) {
+        if (updatedList.length === 1) {
+          const single = updatedList[0];
+          showToast(
+            `Updated ${single.project_name || single.title}${cookieSuffix}${providerTag}`,
+            undoIds,
+            restoreSnapshots,
+            recordingId
+          );
+        } else {
+          showToast(
+            `Updated ${updatedList.length} cards${cookieSuffix}${providerTag}`,
+            undoIds,
+            restoreSnapshots,
+            recordingId
+          );
+        }
+      } else if (updatedList.length > 0 && createdList.length > 0) {
+        showToast(
+          `Updated ${updatedList.length} · Created ${createdList.length} idea${
+            createdList.length === 1 ? "" : "s"
+          }${providerTag}`,
+          undoIds,
+          restoreSnapshots,
+          recordingId
+        );
+      } else if (createdList.length > 1) {
+        const uniqueProjects = new Set(
+          createdList.map((t) => t.project_name || t.project_tag)
+        ).size;
+        showToast(
+          `Split into ${createdList.length} ideas across ${uniqueProjects} project${
+            uniqueProjects === 1 ? "" : "s"
+          }${providerTag}`,
+          undoIds,
+          restoreSnapshots,
+          recordingId
+        );
+      } else {
+        const single = createdList[0];
+        const domainLabel = single.domain === "work" ? "Work" : "Personal";
+        showToast(
+          `Created ${domainLabel} · ${single.project_name || single.project_tag}${providerTag}`,
+          undoIds,
+          restoreSnapshots,
+          recordingId
+        );
+      }
+      return persistedList;
     } catch {
       const localFallback: Thought = {
         id: `local-${Date.now()}`,
@@ -284,13 +498,97 @@ export default function App() {
         mermaid_or_chart_data: null,
         confidence: 0.78,
         raw_transcript: transcript,
+        recording_id: recordingId,
+        recording_transcript: transcript,
         provider: "offline-local",
       };
-      await userDb.thoughts.put(localFallback);
+      const rawRec: RawTranscript = {
+        id: recordingId,
+        created_at: localFallback.created_at,
+        transcript,
+        engine: "offline-local",
+        thought_ids: [localFallback.id],
+      };
+      await Promise.all([
+        userDb.thoughts.put(localFallback),
+        userDb.recordings.put(rawRec),
+      ]);
       setThoughts((prev) => [localFallback, ...prev]);
+      setRecordings((prev) => [rawRec, ...prev]);
       await bumpStats({ today_captures: 1, xp: 10, hp: 5 });
-      showToast("Saved offline", localFallback.id);
-      return localFallback;
+      showToast("Saved offline", [localFallback.id]);
+      return [localFallback];
+    } finally {
+      setIsRouting(false);
+    }
+  };
+
+  const handleRestructure = async (rec: RawTranscript) => {
+    if (!userDb) return;
+    setIsRouting(true);
+    try {
+      const oldIds = thoughts
+        .filter((t) => t.recording_id === rec.id || rec.thought_ids.includes(t.id))
+        .map((t) => t.id);
+
+      const remainingProjects = Array.from(
+        new Set(
+          thoughts
+            .filter((t) => !oldIds.includes(t.id) && t.project_name)
+            .map((t) => t.project_name!)
+        )
+      );
+
+      const nextList = await routeTranscriptMulti(rec.transcript, {
+        demoMode,
+        user_profile: prefs.life_profile,
+        existing_projects: remainingProjects,
+        recording_id: rec.id,
+      });
+      if (nextList.length === 0) return;
+
+      const stamped = nextList.map((t) => ({
+        ...t,
+        recording_id: rec.id,
+        recording_transcript: rec.transcript,
+      }));
+      const updatedRec: RawTranscript = {
+        ...rec,
+        engine: stamped[0].provider || "on-device-router",
+        thought_ids: stamped.map((t) => t.id),
+      };
+
+      if (oldIds.length > 0) {
+        await userDb.thoughts.bulkDelete(oldIds);
+        if (session?.isCloud) {
+          await Promise.all(
+            oldIds.map((id) => deleteCloudThought(session.userId, id).catch(() => undefined))
+          );
+        }
+      }
+      await Promise.all([
+        userDb.thoughts.bulkPut(stamped),
+        userDb.recordings.put(updatedRec),
+      ]);
+      if (session?.isCloud) {
+        await Promise.all(
+          stamped.map((t) => upsertCloudThought(session.userId, t).catch(() => undefined))
+        );
+      }
+
+      const oldSet = new Set(oldIds);
+      setThoughts((prev) => [...stamped, ...prev.filter((t) => !oldSet.has(t.id))]);
+      setRecordings((prev) => {
+        const exists = prev.some((r) => r.id === rec.id);
+        return exists
+          ? prev.map((r) => (r.id === rec.id ? updatedRec : r))
+          : [updatedRec, ...prev];
+      });
+      showToast(
+        `Re-structured into ${stamped.length} idea${stamped.length === 1 ? "" : "s"}${formatToastProvider(
+          stamped[0].provider
+        )}`
+      );
     } finally {
       setIsRouting(false);
     }
@@ -320,12 +618,53 @@ export default function App() {
     setActiveTab("inbox");
   };
 
-  const handleUndo = async (id: string) => {
-    if (!userDb) return;
-    await userDb.thoughts.delete(id);
-    if (session?.isCloud) void deleteCloudThought(session.userId, id).catch(() => undefined);
-    setThoughts((prev) => prev.filter((t) => t.id !== id));
-    setToast({ msg: "Undone" });
+  const handleUndo = async (
+    ids: string[] = [],
+    restoreSnapshots: Thought[] = [],
+    undoRecId?: string
+  ) => {
+    if (!userDb || (ids.length === 0 && restoreSnapshots.length === 0)) return;
+    const idSet = new Set(ids);
+    const affectedRecIds = new Set<string>(
+      thoughts
+        .filter((t) => idSet.has(t.id) && t.recording_id)
+        .map((t) => t.recording_id!)
+    );
+    if (undoRecId) affectedRecIds.add(undoRecId);
+
+    if (ids.length > 0) {
+      await userDb.thoughts.bulkDelete(ids);
+      if (session?.isCloud) {
+        await Promise.all(
+          ids.map((id) => deleteCloudThought(session.userId, id).catch(() => undefined))
+        );
+      }
+    }
+    if (restoreSnapshots.length > 0) {
+      await userDb.thoughts.bulkPut(restoreSnapshots);
+      if (session?.isCloud) {
+        await Promise.all(
+          restoreSnapshots.map((snap) =>
+            upsertCloudThought(session.userId, snap).catch(() => undefined)
+          )
+        );
+      }
+    }
+    if (affectedRecIds.size > 0) {
+      const recIds = Array.from(affectedRecIds);
+      await userDb.recordings.bulkDelete(recIds);
+      setRecordings((prev) => prev.filter((r) => !affectedRecIds.has(r.id)));
+    }
+
+    const restoreById = new Map<string, Thought>();
+    for (const snap of restoreSnapshots) restoreById.set(snap.id, snap);
+    setThoughts((prev) =>
+      prev
+        .filter((t) => !idSet.has(t.id))
+        .map((t) => restoreById.get(t.id) || t)
+    );
+    const totalAffected = ids.length + restoreSnapshots.length;
+    setToast({ msg: totalAffected > 1 ? `Undid ${totalAffected} updates` : "Undone" });
     window.setTimeout(() => setToast(null), 1800);
   };
 
@@ -525,6 +864,20 @@ export default function App() {
     return map;
   }, [thoughts]);
 
+  // 0. Password recovery link clicked from email -> Set new password
+  if (recoveryMode) {
+    return (
+      <AuthPortal
+        initialMode="reset"
+        onRecoveryDone={() => setRecoveryMode(false)}
+        onAuthenticated={(s) => {
+          setRecoveryMode(false);
+          setSession(s);
+        }}
+      />
+    );
+  }
+
   // 1. Unauthenticated -> Show Apple-style Auth Portal
   if (!session) {
     return <AuthPortal onAuthenticated={(s) => setSession(s)} />;
@@ -584,8 +937,13 @@ export default function App() {
               />
             </svg>
             <div className="text-left leading-tight">
-              <div className="text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
-                {session.isDemo ? "ThoughtOS" : session.displayName}
+              <div className="flex items-center gap-1.5 text-[15px] font-semibold tracking-[-0.02em] text-ink-primary">
+                <span>{session.isDemo ? "ThoughtOS" : session.displayName}</span>
+                {import.meta.env.VITE_APP_ENV === "dev" && (
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-700">
+                    DEV
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1 text-[10px] font-medium text-ink-tertiary">
                 <span
@@ -661,108 +1019,170 @@ export default function App() {
               onOpenDice={() => setActiveTab("dice")}
             />
 
-            <div className="mt-8 mb-5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-0.5 overflow-x-auto rounded-full bg-subtle p-1 no-scrollbar">
-                {INTENT_FILTERS.map((f) => {
-                  const active = intentFilter === f.id;
+            {/* Ideas | Raw Transcripts Segmented Switch */}
+            <div className="mt-8 mb-4 flex items-center justify-between gap-3">
+              <div className="inline-flex rounded-full bg-subtle p-1">
+                {(
+                  [
+                    { id: "ideas", label: "Ideas", count: thoughts.length },
+                    { id: "raw", label: "Raw", count: allRecordings.length },
+                  ] as const
+                ).map((v) => {
+                  const active = captureView === v.id;
                   return (
                     <button
-                      key={f.id}
+                      key={v.id}
                       type="button"
-                      onClick={() => setIntentFilter(f.id)}
-                      data-testid={`filter-${f.id}`}
-                      className={`relative shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                      data-testid={`view-${v.id}`}
+                      onClick={() => setCaptureView(v.id)}
+                      className={`relative inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
                         active ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
                       }`}
                     >
                       {active && (
                         <motion.span
-                          layoutId="segmentedPill"
-                          transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                          layoutId="captureViewPill"
+                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
                           className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
                         />
                       )}
-                      <span className="relative z-10 flex items-center gap-1">
-                        <span>{f.label}</span>
-                        <span className="tabular-nums text-[10px] text-ink-tertiary">
-                          {counts[f.id] || 0}
-                        </span>
+                      <span className="relative z-10">{v.label}</span>
+                      <span className="relative z-10 tabular-nums text-[10px] text-ink-tertiary">
+                        {v.count}
                       </span>
                     </button>
                   );
                 })}
               </div>
-
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <select
-                    value={projectFilter}
-                    onChange={(e) => setProjectFilter(e.target.value)}
-                    aria-label="Filter by project"
-                    className="appearance-none rounded-full bg-subtle py-1.5 pl-3 pr-7 text-xs font-medium text-ink-secondary focus:outline-none focus:ring-2 focus:ring-apple-blue/20 cursor-pointer"
-                  >
-                    <option value="all">All projects</option>
-                    {existingProjects.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 text-ink-tertiary" />
-                </div>
-
-                <div className="relative flex-1 sm:w-44">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary" />
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search"
-                    className="w-full rounded-full bg-subtle py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-apple-blue/20"
-                  />
-                </div>
-              </div>
+              <span className="hidden text-[11px] text-ink-tertiary sm:inline">
+                {captureView === "raw"
+                  ? "Original transcripts · tap Re-structure to re-run AI"
+                  : "Auto-split & structured ideas"}
+              </span>
             </div>
 
-            {filtered.length === 0 ? (
-              <motion.div
-                key="empty-state"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="rounded-[24px] border border-black/[0.06] bg-white p-12 text-center"
-              >
-                <p className="text-sm font-medium text-ink-primary">
-                  {thoughts.length === 0 ? "Your private vault is ready" : "No matching thoughts"}
-                </p>
-                <p className="mt-1 text-xs text-ink-secondary">
-                  Tap the mic orb above to capture your first thought.
-                </p>
-              </motion.div>
+            {captureView === "raw" ? (
+              <RawTranscriptsView
+                recordings={allRecordings}
+                thoughts={thoughts}
+                isRouting={isRouting}
+                onRestructure={handleRestructure}
+                onSaveFile={(rec, children) =>
+                  showToast(exportRawTranscriptMarkdown(rec, children))
+                }
+                onSelectThought={(item) => {
+                  setCaptureView("ideas");
+                  setIntentFilter("all");
+                  setProjectFilter(item.project_name || "all");
+                  setSearch("");
+                }}
+              />
             ) : (
-              <motion.div
-                key="thought-grid"
-                layout
-                initial={false}
-                animate={{ opacity: 1 }}
-                className="grid grid-cols-1 gap-4 lg:grid-cols-2"
-              >
-                <AnimatePresence mode="popLayout">
-                  {filtered.map((thought, idx) => (
-                    <ThoughtCard
-                      key={thought.id}
-                      thought={thought}
-                      index={idx}
-                      cookiesCompleted={stats.cookies_completed}
-                      onUpdate={(u) => void handleUpdate(u)}
-                      onDelete={(id) => void handleDelete(id)}
-                      onExportMarkdown={(t) => void handleExportMarkdown(t)}
-                      onPushGoogle={(t) => void handlePushGoogle(t)}
-                      onDownloadIcs={(t) => handleDownloadIcs(t)}
-                      onToggleMicroTask={(tid, mid) => void handleToggleMicroTask(tid, mid)}
-                      onStartSprint={handleStartSprint}
-                    />
-                  ))}
-                </AnimatePresence>
-              </motion.div>
+              <>
+                <div className="mb-5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-0.5 overflow-x-auto rounded-full bg-subtle p-1 no-scrollbar">
+                    {INTENT_FILTERS.map((f) => {
+                      const active = intentFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setIntentFilter(f.id)}
+                          data-testid={`filter-${f.id}`}
+                          className={`relative shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                            active ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="segmentedPill"
+                              transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                              className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
+                            />
+                          )}
+                          <span className="relative z-10 flex items-center gap-1">
+                            <span>{f.label}</span>
+                            <span className="tabular-nums text-[10px] text-ink-tertiary">
+                              {counts[f.id] || 0}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <select
+                        value={projectFilter}
+                        onChange={(e) => setProjectFilter(e.target.value)}
+                        aria-label="Filter by project"
+                        className="appearance-none rounded-full bg-subtle py-1.5 pl-3 pr-7 text-xs font-medium text-ink-secondary focus:outline-none focus:ring-2 focus:ring-apple-blue/20 cursor-pointer"
+                      >
+                        <option value="all">All projects</option>
+                        {existingProjects.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 text-ink-tertiary" />
+                    </div>
+
+                    <div className="relative flex-1 sm:w-44">
+                      <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary" />
+                      <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search"
+                        className="w-full rounded-full bg-subtle py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-apple-blue/20"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {filtered.length === 0 ? (
+                  <motion.div
+                    key="empty-state"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="rounded-[24px] border border-black/[0.06] bg-white p-12 text-center"
+                  >
+                    <p className="text-sm font-medium text-ink-primary">
+                      {thoughts.length === 0 ? "Your private vault is ready" : "No matching thoughts"}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-secondary">
+                      Tap the mic orb above to capture your first thought.
+                    </p>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="thought-grid"
+                    layout
+                    initial={false}
+                    animate={{ opacity: 1 }}
+                    className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+                  >
+                    <AnimatePresence mode="popLayout">
+                      {filtered.map((thought, idx) => (
+                        <ThoughtCard
+                          key={thought.id}
+                          thought={thought}
+                          index={idx}
+                          cookiesCompleted={stats.cookies_completed}
+                          onUpdate={(u) => void handleUpdate(u)}
+                          onDelete={(id) => void handleDelete(id)}
+                          onExportMarkdown={(t) => void handleExportMarkdown(t)}
+                          onPushGoogle={(t) => void handlePushGoogle(t)}
+                          onDownloadIcs={(t) => handleDownloadIcs(t)}
+                          onToggleMicroTask={(tid, mid) => void handleToggleMicroTask(tid, mid)}
+                          onStartSprint={handleStartSprint}
+                        />
+                      ))}
+                    </AnimatePresence>
+                  </motion.div>
+                )}
+              </>
             )}
           </>
         )}
@@ -816,13 +1236,23 @@ export default function App() {
                 <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
               </span>
               <span className="max-w-[230px] truncate sm:max-w-none">{toast.msg}</span>
-              {toast.undoId && (
+              {((toast.undoIds && toast.undoIds.length > 0) ||
+                (toast.restoreSnapshots && toast.restoreSnapshots.length > 0)) && (
                 <button
                   type="button"
-                  onClick={() => void handleUndo(toast.undoId!)}
+                  data-testid="toast-undo-btn"
+                  onClick={() =>
+                    void handleUndo(
+                      toast.undoIds || [],
+                      toast.restoreSnapshots || [],
+                      toast.undoRecId
+                    )
+                  }
                   className="ml-0.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/25 transition"
                 >
-                  Undo
+                  {(toast.undoIds?.length || 0) + (toast.restoreSnapshots?.length || 0) > 1
+                    ? "Undo all"
+                    : "Undo"}
                 </button>
               )}
             </motion.div>

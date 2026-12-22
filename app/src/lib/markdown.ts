@@ -1,4 +1,4 @@
-import type { Thought } from "../types";
+import type { RawTranscript, Thought } from "../types";
 
 export function slugify(text: string): string {
   return (
@@ -142,4 +142,42 @@ export function exportAllThoughtsBundle(thoughts: Thought[]): string {
   const filename = `voice-thought-os-vault-${new Date().toISOString().slice(0, 10)}.md`;
   downloadBlob(combined, filename);
   return `Exported ${thoughts.length} thoughts to ${filename}`;
+}
+
+export function exportRawTranscriptMarkdown(
+  recording: RawTranscript,
+  children: Thought[]
+): string {
+  const datePart = (recording.created_at || new Date().toISOString())
+    .replace(/[:.]/g, "-")
+    .slice(0, 16);
+  const filename = `raw-transcript-${datePart}.md`;
+  const lines = [
+    "---",
+    `id: ${escapeYaml(recording.id)}`,
+    `type: raw_transcript`,
+    `created_at: ${escapeYaml(recording.created_at)}`,
+    `engine: ${escapeYaml(recording.engine)}`,
+    `linked_ideas: ${children.length}`,
+    "---",
+    "",
+    "# Raw Voice Transcript",
+    "",
+    `> ${recording.transcript.replace(/\r?\n/g, "\n> ")}`,
+    "",
+  ];
+  if (children.length > 0) {
+    lines.push("## Structured Ideas");
+    for (const child of children) {
+      const domainLabel = child.domain === "work" ? "Work" : "Personal";
+      lines.push(
+        `- **[${domainLabel}] ${child.title}** — *${child.project_name || child.project_tag}*${
+          child.due_date ? ` (Due: ${child.due_date})` : ""
+        }`
+      );
+    }
+    lines.push("");
+  }
+  downloadBlob(lines.join("\n"), filename);
+  return `Saved ${filename}`;
 }
