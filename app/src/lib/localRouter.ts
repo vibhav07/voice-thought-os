@@ -599,7 +599,7 @@ export async function routeWithGeminiDirectMulti(
   } = {}
 ): Promise<Thought[]> {
   const started = performance.now();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(
     apiKey
   )}`;
   const profileBlock = options.user_profile

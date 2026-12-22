@@ -355,7 +355,7 @@ async function callGroq(prompt: string, apiKey: string): Promise<RawThoughtItem[
 }
 
 async function callGemini(prompt: string, apiKey: string): Promise<RawThoughtItem[]> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(
     apiKey
   )}`;
   const res = await fetch(url, {
@@ -413,31 +413,40 @@ Deno.serve(async (req: Request) => {
     ].filter(Boolean);
     const userPrompt = promptParts.join("\n\n");
 
-    const groqKey = Deno.env.get("GROQ_API_KEY");
     const geminiKey = Deno.env.get("GEMINI_API_KEY");
+    const groqKey = Deno.env.get("GROQ_API_KEY");
 
-    if (groqKey) {
-      const items = await callGroq(userPrompt, groqKey);
-      const latencyMs = Number((performance.now() - started).toFixed(2));
-      const thoughts = items.map((item, idx) =>
-        normalizeThought(item, transcript, "supabase-edge-groq", idx, latencyMs)
-      );
-      return new Response(
-        JSON.stringify({ thoughts, provider: "supabase-edge-groq", latency_ms: latencyMs }),
-        { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
-      );
+    // Default primary provider: vaulted Gemini 2.5 Flash-Lite
+    if (geminiKey) {
+      try {
+        const items = await callGemini(userPrompt, geminiKey);
+        const latencyMs = Number((performance.now() - started).toFixed(2));
+        const thoughts = items.map((item, idx) =>
+          normalizeThought(item, transcript, "supabase-edge-gemini", idx, latencyMs)
+        );
+        return new Response(
+          JSON.stringify({ thoughts, provider: "supabase-edge-gemini", latency_ms: latencyMs }),
+          { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        );
+      } catch (geminiErr) {
+        console.warn("Gemini Edge call failed, falling back:", geminiErr);
+      }
     }
 
-    if (geminiKey) {
-      const items = await callGemini(userPrompt, geminiKey);
-      const latencyMs = Number((performance.now() - started).toFixed(2));
-      const thoughts = items.map((item, idx) =>
-        normalizeThought(item, transcript, "supabase-edge-gemini", idx, latencyMs)
-      );
-      return new Response(
-        JSON.stringify({ thoughts, provider: "supabase-edge-gemini", latency_ms: latencyMs }),
-        { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
-      );
+    if (groqKey) {
+      try {
+        const items = await callGroq(userPrompt, groqKey);
+        const latencyMs = Number((performance.now() - started).toFixed(2));
+        const thoughts = items.map((item, idx) =>
+          normalizeThought(item, transcript, "supabase-edge-groq", idx, latencyMs)
+        );
+        return new Response(
+          JSON.stringify({ thoughts, provider: "supabase-edge-groq", latency_ms: latencyMs }),
+          { headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
+        );
+      } catch (groqErr) {
+        console.warn("Groq Edge call failed, falling back:", groqErr);
+      }
     }
 
     const latencyMs = Number((performance.now() - started).toFixed(2));
