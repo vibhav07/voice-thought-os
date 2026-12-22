@@ -59,3 +59,8 @@ node scripts/smoke_test.mjs                # Playwright E2E (0 console/page erro
 4. **Visual Verification Required:** Never claim a UI change is done from `vite build` alone. Run `node scripts/smoke_test.mjs` and inspect `docs/screenshots/*.png` with `read_file` to catch contrast, centering, or overflow bugs.
 5. **Localhost Proxy in Sandboxed Shells:** When running inside a sandbox, Vite's `/api` proxy and Python `evals/run_evals.py` need permission to talk to `http://localhost:3001`.
 6. **Commit Hygiene:** Never commit `node_modules/`, `.env`, `.venv/`, or `dist/`. Keep commits focused and update `product.md` / `evals/eval_report.md` when product behavior or routing metrics change.
+7. **Session Batching & Deployment Cadence:**
+   - **Local-First Iteration (Save Free-Tier Deploys):** Do **not** `git push` or trigger GitHub Pages deployments after individual changes. Keep all commits local on `dev` until the user explicitly approves a push/deploy.
+   - **5-Job Session Cap & Validation:** Scope each session to at most **5 discrete jobs**. Validate each job locally (tests, build, and smoke check as appropriate) before moving to the next.
+   - **Sync-to-Prod Gate:** After every **5th completed job** — or whenever the user explicitly says to push/deploy — ask the user whether they want to sync `dev` → `main` (prod) and push a single deployment.
+   - **No Parallel Dev/Stage Deploys:** Only deploy production (`main`) when approved, avoiding redundant free-tier CI/Pages runs.
