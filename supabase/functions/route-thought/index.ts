@@ -84,11 +84,14 @@ Split distinct items into separate objects inside a STRICT JSON object (no markd
   ]
 }
 Rules:
-- Keep related sub-clauses together (e.g. "work on depaging and costing" is ONE item).
-- Split unrelated items (e.g. "book tickets for trip on 24th, pack bags, finalize resume" -> 3 separate items; group trip tickets + pack bags under the same Travel & Trip Planning project).
+- NEVER drop any distinct task mentioned in the transcript! If the user says "file US visa docs, book flight tickets for trip on 24th, pack bags", either make each its own item OR ensure EVERY single one is an explicit micro_task. Prefer separate items when actions are distinct.
+- Keep tightly coupled compound phrases together (e.g. "work on depaging and costing" is ONE item).
+- Group related travel items (e.g. flight tickets + pack bags) under the same "Travel & Trip Planning" project.
+- Classify domain accurately: resume, career, costing, depaging, product demos, specs, team meetings, client deliverables -> "work"; visa/passport, personal travel/trips, gym/fitness, groceries/shopping -> "personal".
+- Classify intent accurately: time-bound errands, bookings, bills, deadlines -> "reminder"; building demos, prototypes, new features, creative concepts -> "idea" or "spec"; meeting summaries/call debriefs -> "note"; numeric charts/diagrams -> "chart".
 - Do NOT split chart/workflow prompts that list data points (e.g. "plot Q1 10, Q2 20, Q3 30" -> 1 chart item).
-- Extract ordinal dates like "24th" into due_date.
-- Every item gets 1-2 short 15m or 30m Dopamine Cookie micro_tasks (xp: 25 low, 45 medium, 90 high).`;
+- Extract ordinal dates like "24th" and weekdays like "Friday" into due_date.
+- Every item gets 1-3 short concrete 15m or 30m Dopamine Cookie micro_tasks (xp: 25 low, 45 medium, 90 high).`;
 
 function extractJsonObject(raw: string): Record<string, unknown> {
   const cleaned = raw

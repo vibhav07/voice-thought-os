@@ -581,8 +581,9 @@ export function ThoughtGraph({
 
         {/* Rich Inspector Card */}
         <AnimatePresence>
-          {(selectedCluster || selectedThought) && (
+          {(selectedCluster || selectedThought || selectedRecording) && (
             <motion.div
+              data-testid="graph-inspector"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
@@ -619,9 +620,33 @@ export function ThoughtGraph({
                         <Mic className="h-3 w-3" />
                         Raw Transcript · {selectedRecording.thoughtIds.length} split ideas
                       </span>
-                      <h3 className="mt-1 text-xs font-medium leading-relaxed text-ink-primary">
-                        “{shorten(selectedRecording.transcript, 140)}”
-                      </h3>
+                      <p className="mt-1.5 max-h-24 overflow-y-auto text-xs font-medium leading-relaxed text-ink-primary">
+                        “{selectedRecording.transcript}”
+                      </p>
+                      <ul className="mt-2.5 max-h-36 space-y-1 overflow-y-auto border-t border-black/[0.06] pt-2">
+                        {selectedRecording.thoughtIds.map((tid) => {
+                          const node = thoughtNodes.find((n) => n.id === tid);
+                          if (!node) return null;
+                          return (
+                            <li key={tid}>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedId(tid)}
+                                className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs text-ink-primary hover:bg-subtle"
+                              >
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{
+                                    backgroundColor:
+                                      node.domain === "work" ? "#0071E3" : "#AF52DE",
+                                  }}
+                                />
+                                <span className="truncate">{node.thought.title}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </>
                   ) : selectedCluster ? (
                     <>

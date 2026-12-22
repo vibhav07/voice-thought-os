@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Mic, RefreshCw, ArrowRight, Clock, Loader2 } from "lucide-react";
+import { Mic, RefreshCw, ArrowRight, Clock, Loader2, Download } from "lucide-react";
 import type { RawTranscript, Thought } from "../types";
 
 interface RawTranscriptsViewProps {
@@ -8,6 +8,7 @@ interface RawTranscriptsViewProps {
   thoughts: Thought[];
   isRouting: boolean;
   onRestructure: (recording: RawTranscript) => Promise<void>;
+  onSaveFile: (recording: RawTranscript, children: Thought[]) => void;
   onSelectThought: (thought: Thought) => void;
 }
 
@@ -41,6 +42,7 @@ export function RawTranscriptsView({
   thoughts,
   isRouting,
   onRestructure,
+  onSaveFile,
   onSelectThought,
 }: RawTranscriptsViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -113,20 +115,31 @@ export function RawTranscriptsView({
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  data-testid="restructure-btn"
-                  disabled={spinning || isRouting}
-                  onClick={() => void handleRerun(rec)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-[11px] font-semibold text-ink-primary hover:bg-black/[0.07] disabled:opacity-50 transition"
-                >
-                  {spinning ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" />
-                  )}
-                  Re-structure
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="raw-save-file-btn"
+                    onClick={() => onSaveFile(rec, children)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-[11px] font-semibold text-ink-secondary hover:bg-black/[0.07] hover:text-ink-primary transition"
+                  >
+                    <Download className="h-3 w-3" />
+                    Save .md
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="restructure-btn"
+                    disabled={spinning || isRouting}
+                    onClick={() => void handleRerun(rec)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-[11px] font-semibold text-ink-primary hover:bg-black/[0.07] disabled:opacity-50 transition"
+                  >
+                    {spinning ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3 w-3" />
+                    )}
+                    Re-structure
+                  </button>
+                </div>
               </div>
 
               {/* Exact Raw Transcript Text */}

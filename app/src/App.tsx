@@ -50,7 +50,11 @@ import {
   upsertCloudStats,
   upsertCloudThought,
 } from "./lib/supabase";
-import { exportAllThoughtsBundle, exportThoughtMarkdown } from "./lib/markdown";
+import {
+  exportAllThoughtsBundle,
+  exportRawTranscriptMarkdown,
+  exportThoughtMarkdown,
+} from "./lib/markdown";
 import { downloadCalendarInvite } from "./lib/ics";
 import { getCookieMeta, UNLOCK_30M_THRESHOLD } from "./lib/cookie";
 import { AuthPortal } from "./components/AuthPortal";
@@ -948,6 +952,9 @@ export default function App() {
                 thoughts={thoughts}
                 isRouting={isRouting}
                 onRestructure={handleRestructure}
+                onSaveFile={(rec, children) =>
+                  showToast(exportRawTranscriptMarkdown(rec, children))
+                }
                 onSelectThought={(item) => {
                   setCaptureView("ideas");
                   setIntentFilter("all");
