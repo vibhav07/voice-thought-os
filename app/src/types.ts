@@ -49,11 +49,20 @@ export interface Thought {
   raw_transcript?: string;
   recording_id?: string;
   recording_transcript?: string;
+  merge_into_thought_id?: string | null;
   provider?: string;
   latency_ms?: number;
   source_url?: string | null;
   source_title?: string | null;
   synced_google?: boolean;
+}
+
+export interface ExistingThoughtRef {
+  id: string;
+  title: string;
+  project_name: string;
+  domain: DomainType;
+  action_items: string[];
 }
 
 export interface RawTranscript {

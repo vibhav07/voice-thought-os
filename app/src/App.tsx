@@ -23,6 +23,7 @@ import {
 } from "./db";
 import type {
   AppTab,
+  ExistingThoughtRef,
   GamificationStats,
   IntentType,
   LifeProfile,
@@ -57,6 +58,7 @@ import {
 } from "./lib/markdown";
 import { downloadCalendarInvite } from "./lib/ics";
 import { getCookieMeta, UNLOCK_30M_THRESHOLD } from "./lib/cookie";
+import { findMergeTarget, mergeThoughtIntoExisting } from "./lib/mergeThought";
 import { AuthPortal } from "./components/AuthPortal";
 import { OnboardingFlow } from "./components/OnboardingFlow";
 import { VoiceCapture } from "./components/VoiceCapture";
@@ -105,7 +107,12 @@ export default function App() {
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [isRouting, setIsRouting] = useState(false);
-  const [toast, setToast] = useState<{ msg: string; undoIds?: string[] } | null>(null);
+  const [toast, setToast] = useState<{
+    msg: string;
+    undoIds?: string[];
+    restoreSnapshots?: Thought[];
+    undoRecId?: string;
+  } | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefsTab, setPrefsTab] = useState<"schedule" | "life">("schedule");
   const [driveOpen, setDriveOpen] = useState(false);
@@ -118,11 +125,20 @@ export default function App() {
     [session?.userId]
   );
 
-  const showToast = (msg: string, undoIds?: string[]) => {
-    setToast({ msg, undoIds });
+  const showToast = (
+    msg: string,
+    undoIds?: string[],
+    restoreSnapshots?: Thought[],
+    undoRecId?: string
+  ) => {
+    setToast({ msg, undoIds, restoreSnapshots, undoRecId });
+    const hasUndo = Boolean(
+      (undoIds && undoIds.length > 0) ||
+        (restoreSnapshots && restoreSnapshots.length > 0)
+    );
     window.setTimeout(() => {
       setToast((curr) => (curr?.msg === msg ? null : curr));
-    }, undoIds && undoIds.length > 0 ? 6000 : 3200);
+    }, hasUndo ? 6200 : 3200);
   };
 
   useEffect(() => {
@@ -314,72 +330,147 @@ export default function App() {
     setIsRouting(true);
     const recordingId = `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     try {
+      const existingThoughtRefs: ExistingThoughtRef[] = thoughts.slice(0, 25).map((t) => ({
+        id: t.id,
+        title: t.title,
+        project_name: t.project_name || t.project_tag,
+        domain: t.domain === "work" ? "work" : "personal",
+        action_items: t.action_items || [],
+      }));
+
       const routedList = await routeTranscriptMulti(transcript, {
         demoMode,
         user_profile: prefs.life_profile,
         existing_projects: existingProjects,
+        existing_thoughts: existingThoughtRefs,
         recording_id: recordingId,
       });
       if (routedList.length === 0) return [];
 
-      const stampedList = routedList.map((item) => ({
-        ...item,
-        recording_id: item.recording_id || recordingId,
-        recording_transcript: item.recording_transcript || transcript,
-      }));
+      // Smart merge: update matching existing cards in place instead of creating duplicates
+      const baselineById = new Map<string, Thought>();
+      for (const t of thoughts) baselineById.set(t.id, t);
+
+      const workingById = new Map<string, Thought>();
+      const restoreMap = new Map<string, Thought>();
+      const updatedMap = new Map<string, Thought>();
+      const createdList: Thought[] = [];
+      let totalAddedCookies = 0;
+
+      for (const rawItem of routedList) {
+        const stamped: Thought = {
+          ...rawItem,
+          recording_id: rawItem.recording_id || recordingId,
+          recording_transcript: rawItem.recording_transcript || transcript,
+        };
+        const targetRef = findMergeTarget(stamped, Array.from(baselineById.values()));
+        if (targetRef) {
+          const currentTarget = workingById.get(targetRef.id) || targetRef;
+          if (!restoreMap.has(targetRef.id)) {
+            restoreMap.set(targetRef.id, targetRef);
+          }
+          const { merged, addedCookies } = mergeThoughtIntoExisting(currentTarget, stamped);
+          workingById.set(targetRef.id, merged);
+          updatedMap.set(targetRef.id, merged);
+          totalAddedCookies += addedCookies;
+        } else {
+          createdList.push(stamped);
+        }
+      }
+
+      const updatedList = Array.from(updatedMap.values());
+      const restoreSnapshots = Array.from(restoreMap.values());
+      const persistedList = [...updatedList, ...createdList];
+
       const rawRec: RawTranscript = {
         id: recordingId,
         created_at: new Date().toISOString(),
         transcript,
-        engine: stampedList[0].provider || "on-device-router",
-        thought_ids: stampedList.map((t) => t.id),
+        engine: routedList[0].provider || "on-device-router",
+        thought_ids: persistedList.map((t) => t.id),
       };
 
       await Promise.all([
-        userDb.thoughts.bulkPut(stampedList),
+        userDb.thoughts.bulkPut(persistedList),
         userDb.recordings.put(rawRec),
       ]);
       if (session?.isCloud) {
         await Promise.all(
-          stampedList.map((item) =>
+          persistedList.map((item) =>
             upsertCloudThought(session.userId, item).catch(() => undefined)
           )
         );
       }
-      setThoughts((prev) => [...stampedList, ...prev]);
+
+      setThoughts((prev) => {
+        const next = prev.map((t) => updatedMap.get(t.id) || t);
+        return createdList.length > 0 ? [...createdList, ...next] : next;
+      });
       setRecordings((prev) => [rawRec, ...prev]);
 
-      const count = stampedList.length;
+      const count = persistedList.length;
       await bumpStats({
         today_captures: count,
         xp: Math.min(60, 15 * count),
         hp: Math.min(20, 5 * count),
       });
 
-      const undoIds = stampedList.map((t) => t.id);
-      const providerTag = formatToastProvider(stampedList[0].provider);
-      if (count > 1) {
+      const undoIds = createdList.map((t) => t.id);
+      const providerTag = formatToastProvider(routedList[0].provider);
+      const cookieSuffix =
+        totalAddedCookies > 0
+          ? ` (+${totalAddedCookies} cookie${totalAddedCookies === 1 ? "" : "s"})`
+          : "";
+
+      if (updatedList.length > 0 && createdList.length === 0) {
+        if (updatedList.length === 1) {
+          const single = updatedList[0];
+          showToast(
+            `Updated ${single.project_name || single.title}${cookieSuffix}${providerTag}`,
+            undoIds,
+            restoreSnapshots,
+            recordingId
+          );
+        } else {
+          showToast(
+            `Updated ${updatedList.length} cards${cookieSuffix}${providerTag}`,
+            undoIds,
+            restoreSnapshots,
+            recordingId
+          );
+        }
+      } else if (updatedList.length > 0 && createdList.length > 0) {
+        showToast(
+          `Updated ${updatedList.length} · Created ${createdList.length} idea${
+            createdList.length === 1 ? "" : "s"
+          }${providerTag}`,
+          undoIds,
+          restoreSnapshots,
+          recordingId
+        );
+      } else if (createdList.length > 1) {
         const uniqueProjects = new Set(
-          stampedList.map((t) => t.project_name || t.project_tag)
+          createdList.map((t) => t.project_name || t.project_tag)
         ).size;
         showToast(
-          `Split into ${count} ideas across ${uniqueProjects} project${
+          `Split into ${createdList.length} ideas across ${uniqueProjects} project${
             uniqueProjects === 1 ? "" : "s"
           }${providerTag}`,
-          undoIds
+          undoIds,
+          restoreSnapshots,
+          recordingId
         );
       } else {
-        const single = stampedList[0];
-        const mergedInto = existingProjects.includes(single.project_name || "");
+        const single = createdList[0];
         const domainLabel = single.domain === "work" ? "Work" : "Personal";
         showToast(
-          `${mergedInto ? "Merged into" : "Created"} ${domainLabel} · ${
-            single.project_name || single.project_tag
-          }${providerTag}`,
-          undoIds
+          `Created ${domainLabel} · ${single.project_name || single.project_tag}${providerTag}`,
+          undoIds,
+          restoreSnapshots,
+          recordingId
         );
       }
-      return stampedList;
+      return persistedList;
     } catch {
       const localFallback: Thought = {
         id: `local-${Date.now()}`,
@@ -527,29 +618,53 @@ export default function App() {
     setActiveTab("inbox");
   };
 
-  const handleUndo = async (ids: string[]) => {
-    if (!userDb || ids.length === 0) return;
+  const handleUndo = async (
+    ids: string[] = [],
+    restoreSnapshots: Thought[] = [],
+    undoRecId?: string
+  ) => {
+    if (!userDb || (ids.length === 0 && restoreSnapshots.length === 0)) return;
     const idSet = new Set(ids);
-    const affectedRecIds = Array.from(
-      new Set(
-        thoughts
-          .filter((t) => idSet.has(t.id) && t.recording_id)
-          .map((t) => t.recording_id!)
-      )
+    const affectedRecIds = new Set<string>(
+      thoughts
+        .filter((t) => idSet.has(t.id) && t.recording_id)
+        .map((t) => t.recording_id!)
     );
-    await userDb.thoughts.bulkDelete(ids);
-    if (affectedRecIds.length > 0) {
-      await userDb.recordings.bulkDelete(affectedRecIds);
-      const recSet = new Set(affectedRecIds);
-      setRecordings((prev) => prev.filter((r) => !recSet.has(r.id)));
+    if (undoRecId) affectedRecIds.add(undoRecId);
+
+    if (ids.length > 0) {
+      await userDb.thoughts.bulkDelete(ids);
+      if (session?.isCloud) {
+        await Promise.all(
+          ids.map((id) => deleteCloudThought(session.userId, id).catch(() => undefined))
+        );
+      }
     }
-    if (session?.isCloud) {
-      await Promise.all(
-        ids.map((id) => deleteCloudThought(session.userId, id).catch(() => undefined))
-      );
+    if (restoreSnapshots.length > 0) {
+      await userDb.thoughts.bulkPut(restoreSnapshots);
+      if (session?.isCloud) {
+        await Promise.all(
+          restoreSnapshots.map((snap) =>
+            upsertCloudThought(session.userId, snap).catch(() => undefined)
+          )
+        );
+      }
     }
-    setThoughts((prev) => prev.filter((t) => !idSet.has(t.id)));
-    setToast({ msg: ids.length > 1 ? `Undid ${ids.length} ideas` : "Undone" });
+    if (affectedRecIds.size > 0) {
+      const recIds = Array.from(affectedRecIds);
+      await userDb.recordings.bulkDelete(recIds);
+      setRecordings((prev) => prev.filter((r) => !affectedRecIds.has(r.id)));
+    }
+
+    const restoreById = new Map<string, Thought>();
+    for (const snap of restoreSnapshots) restoreById.set(snap.id, snap);
+    setThoughts((prev) =>
+      prev
+        .filter((t) => !idSet.has(t.id))
+        .map((t) => restoreById.get(t.id) || t)
+    );
+    const totalAffected = ids.length + restoreSnapshots.length;
+    setToast({ msg: totalAffected > 1 ? `Undid ${totalAffected} updates` : "Undone" });
     window.setTimeout(() => setToast(null), 1800);
   };
 
@@ -1121,14 +1236,23 @@ export default function App() {
                 <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
               </span>
               <span className="max-w-[230px] truncate sm:max-w-none">{toast.msg}</span>
-              {toast.undoIds && toast.undoIds.length > 0 && (
+              {((toast.undoIds && toast.undoIds.length > 0) ||
+                (toast.restoreSnapshots && toast.restoreSnapshots.length > 0)) && (
                 <button
                   type="button"
                   data-testid="toast-undo-btn"
-                  onClick={() => void handleUndo(toast.undoIds!)}
+                  onClick={() =>
+                    void handleUndo(
+                      toast.undoIds || [],
+                      toast.restoreSnapshots || [],
+                      toast.undoRecId
+                    )
+                  }
                   className="ml-0.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/25 transition"
                 >
-                  {toast.undoIds.length > 1 ? "Undo all" : "Undo"}
+                  {(toast.undoIds?.length || 0) + (toast.restoreSnapshots?.length || 0) > 1
+                    ? "Undo all"
+                    : "Undo"}
                 </button>
               )}
             </motion.div>

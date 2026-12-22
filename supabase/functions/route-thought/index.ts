@@ -42,6 +42,15 @@ interface RawThoughtItem {
   mermaid_or_chart_data?: Record<string, unknown> | null;
   confidence?: number;
   raw_transcript?: string;
+  merge_into_thought_id?: string | null;
+}
+
+interface ExistingThoughtRef {
+  id: string;
+  title: string;
+  project_name: string;
+  domain: string;
+  action_items?: string[];
 }
 
 const SYSTEM_PROMPT = `You are the ThoughtOS Multi-Thought Intent Router.
@@ -79,11 +88,13 @@ Split distinct items into separate objects inside a STRICT JSON object (no markd
         "mermaid": "valid mermaid flowchart syntax"
       },
       "confidence": 0.0 to 1.0,
-      "raw_transcript": "the exact snippet from the user transcript for this item"
+      "raw_transcript": "the exact snippet from the user transcript for this item",
+      "merge_into_thought_id": "exact existing card id from Existing Cards if this is an update/follow-up, or null if new"
     }
   ]
 }
 Rules:
+- MERGE INTO EXISTING CARDS: If the user is giving an update, follow-up, or extra task for one of the Existing Cards listed below (e.g., an update about US Visa when a US Visa card already exists), set "merge_into_thought_id" to that card's exact "id" and put ONLY the new tasks/updates in "action_items" and "micro_tasks". Only set it to null when the topic is genuinely new.
 - ZERO OMISSIONS: Before responding, count EVERY distinct action/topic mentioned in the transcript (even short errands at the very end like "hit the gym" and "buy groceries") and emit a separate thought (or explicit micro_task when tightly grouped) for EVERY single one. Never drop the last items in a list.
 - Keep tightly coupled compound phrases together (e.g. "work on depaging and costing" is ONE item).
 - Group related travel items (e.g. flight tickets + pack bags) under the same "Travel & Trip Planning" project.
@@ -181,6 +192,7 @@ function normalizeThought(
         ? Number(item.confidence.toFixed(2))
         : 0.9,
     raw_transcript: (item.raw_transcript || fallbackTranscript).trim(),
+    merge_into_thought_id: item.merge_into_thought_id ?? null,
     provider,
     latency_ms: latencyMs,
   };
@@ -401,6 +413,9 @@ Deno.serve(async (req: Request) => {
     const existingProjects: string[] = Array.isArray(body?.existing_projects)
       ? body.existing_projects.map(String)
       : [];
+    const existingThoughts: ExistingThoughtRef[] = Array.isArray(body?.existing_thoughts)
+      ? body.existing_thoughts.slice(0, 20)
+      : [];
     const userProfile: LifeProfile | undefined = body?.user_profile;
 
     if (!transcript) {
@@ -410,11 +425,26 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const cardsBlock =
+      existingThoughts.length > 0
+        ? `Existing Cards (set merge_into_thought_id to matching id if this is an update/follow-up):\n${existingThoughts
+            .map(
+              (c) =>
+                `- id="${c.id}" | ${c.domain} | ${c.project_name} | "${c.title}" | tasks: ${(
+                  c.action_items || []
+                )
+                  .slice(0, 3)
+                  .join("; ")}`
+            )
+            .join("\n")}`
+        : "";
+
     const promptParts = [
       userProfile ? `User Life Profile: ${JSON.stringify(userProfile)}` : "",
       existingProjects.length > 0
         ? `Existing Projects (reuse if matching): ${existingProjects.join(", ")}`
         : "",
+      cardsBlock,
       `Transcript:\n${transcript}`,
     ].filter(Boolean);
     const userPrompt = promptParts.join("\n\n");

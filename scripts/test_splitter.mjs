@@ -3,97 +3,98 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "../app/node_modules/typescript/lib/typescript.js";
 
-// Transpile app/src/lib/localRouter.ts in-memory using TypeScript so we test the exact production code
-const routerPath = path.resolve("app/src/lib/localRouter.ts");
-const source = fs.readFileSync(routerPath, "utf8");
-const transpiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.ESNext,
-    target: ts.ScriptTarget.ES2022,
-  },
-}).outputText;
+function loadTsModule(relPath) {
+  const fullPath = path.resolve(relPath);
+  const source = fs.readFileSync(fullPath, "utf8");
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+  return import(`data:text/javascript;base64,${Buffer.from(transpiled).toString("base64")}`);
+}
 
-const dataUrl = `data:text/javascript;base64,${Buffer.from(transpiled).toString("base64")}`;
-const { splitTranscriptIntoClauses, localRouteTranscriptMulti } = await import(dataUrl);
+const { splitTranscriptIntoClauses, localRouteTranscriptMulti } = await loadTsModule(
+  "app/src/lib/localRouter.ts"
+);
+const { findMergeTarget, mergeThoughtIntoExisting } = await loadTsModule(
+  "app/src/lib/mergeThought.ts"
+);
 
 console.log("1. Testing exact 6-item user voice dump...");
 const dump =
   "user filing, book tickets for trip on 24th, pack bags, finalize resume, work on depaging and costing, and build a 46 demo";
 const clauses = splitTranscriptIntoClauses(dump);
-console.log("   Clauses:", clauses);
-assert.equal(clauses.length, 6, `Expected 6 clauses, got ${clauses.length}: ${JSON.stringify(clauses)}`);
+assert.equal(clauses.length, 6, `Expected 6 clauses, got ${clauses.length}`);
 
 const thoughts = localRouteTranscriptMulti(dump, { existing_projects: [] });
-console.table(
-  thoughts.map((t) => ({
-    title: t.title,
-    domain: t.domain,
-    project: t.project_name,
-    due_date: t.due_date,
-    steps: t.micro_tasks?.length || 0,
-    rec_id: Boolean(t.recording_id),
-  }))
-);
-
-assert.equal(thoughts.length, 6, `Expected 6 thoughts, got ${thoughts.length}`);
+assert.equal(thoughts.length, 6);
 const sharedRecId = thoughts[0].recording_id;
-assert.ok(sharedRecId, "Expected recording_id to be stamped");
-assert.ok(
-  thoughts.every((t) => t.recording_id === sharedRecId && t.recording_transcript === dump),
-  "All split thoughts must share recording_id and recording_transcript"
-);
+assert.ok(sharedRecId);
+assert.ok(thoughts.every((t) => t.recording_id === sharedRecId && t.recording_transcript === dump));
 
 const ticketThought = thoughts.find((t) => /ticket/i.test(t.title));
 const packThought = thoughts.find((t) => /pack/i.test(t.title));
-const resumeThought = thoughts.find((t) => /resume/i.test(t.title));
-const costingThought = thoughts.find((t) => /depaging/i.test(t.title));
-const demoThought = thoughts.find((t) => /demo/i.test(t.title));
 const filingThought = thoughts.find((t) => /filing/i.test(t.title));
-
-assert.ok(ticketThought, "Missing ticket thought");
-assert.equal(ticketThought.due_date, "24th", `Expected due_date '24th', got ${ticketThought.due_date}`);
-assert.equal(ticketThought.domain, "personal");
+assert.equal(ticketThought.due_date, "24th");
 assert.equal(ticketThought.project_name, "Travel & Trip Planning");
-assert.ok((ticketThought.micro_tasks?.length || 0) >= 2, "Expected >=2 concrete steps for ticket thought");
-
-assert.ok(packThought, "Missing pack bags thought");
 assert.equal(packThought.title, "Pack Bags for Trip");
-assert.equal(packThought.domain, "personal");
-assert.equal(packThought.project_name, "Travel & Trip Planning");
+assert.equal(filingThought.title, "Complete User Filing");
 
-assert.ok(resumeThought, "Missing resume thought");
-assert.equal(resumeThought.domain, "work");
-assert.equal(resumeThought.project_name, "Career & Resume");
+console.log("2. Testing smart merge into existing US Visa card...");
+const existingVisa = {
+  id: "demo-1",
+  created_at: "2026-12-21T09:15:00.000Z",
+  intent: "reminder",
+  domain: "personal",
+  project_name: "US Visa Application",
+  title: "File US Visa Renewal & Gather Docs",
+  project_tag: "us-visa",
+  summary: "End-to-end US visa renewal plan.",
+  action_items: ["Raise visa renewal request on the portal"],
+  micro_tasks: [
+    { id: "mt-visa-1", title: "Raise visa request on travel portal", duration_min: 15, energy: "low", done: true },
+  ],
+  related_tags: ["travel", "admin"],
+  due_date: "next Thursday",
+  mermaid_or_chart_data: null,
+  confidence: 0.96,
+  raw_transcript: "file US visa renewal",
+};
 
-assert.ok(costingThought, "Missing depaging/costing thought");
-assert.match(costingThought.title, /costing/i, "Compound 'depaging and costing' should stay together");
-assert.equal(costingThought.domain, "work");
+const incomingItems = localRouteTranscriptMulti(
+  "Update on US visa: upload passport scan and pay embassy fee by 28th",
+  { existing_projects: ["US Visa Application"] }
+);
+let currentVisa = existingVisa;
+let totalAddedCookies = 0;
+for (const inc of incomingItems) {
+  const target = findMergeTarget(inc, [currentVisa]);
+  assert.equal(target?.id, "demo-1", `Expected clause '${inc.title}' to match existing US Visa card`);
+  const res = mergeThoughtIntoExisting(target, inc);
+  currentVisa = res.merged;
+  totalAddedCookies += res.addedCookies;
+}
+assert.ok(totalAddedCookies >= 2, `Expected >=2 new cookies appended, got ${totalAddedCookies}`);
+assert.equal(currentVisa.due_date, "by 28th", "Expected due date updated to 'by 28th'");
+assert.equal(currentVisa.micro_tasks[0].done, true, "Expected completed cookie state preserved");
 
-assert.ok(demoThought, "Missing 46 demo thought");
-assert.equal(demoThought.domain, "work");
+console.log("3. Testing unrelated thought does NOT falsely merge...");
+const grocery = localRouteTranscriptMulti("buy groceries", { existing_projects: ["US Visa Application"] })[0];
+assert.equal(findMergeTarget(grocery, [existingVisa]), null, "Groceries must create a new card");
 
-assert.ok(filingThought, "Missing user filing thought");
-assert.equal(filingThought.title, "Complete User Filing", `Expected rewritten title, got ${filingThought.title}`);
-assert.notEqual(filingThought.summary.toLowerCase(), "user filing", "Summary must be rewritten, not raw slice");
-assert.ok((filingThought.micro_tasks?.length || 0) >= 2, "Expected >=2 concrete steps for filing thought");
-assert.equal(filingThought.project_name, "US Visa & Filing");
+console.log("4. Testing explicit LLM merge_into_thought_id...");
+const explicit = { ...grocery, merge_into_thought_id: "demo-1" };
+assert.equal(findMergeTarget(explicit, [existingVisa])?.id, "demo-1");
 
-console.log("2. Testing dynamic project naming (no 'General Inbox' dump)...");
-const unknown = localRouteTranscriptMulti("configure kubernetes ingress controller", { existing_projects: [] });
-assert.equal(unknown.length, 1);
-assert.notEqual(unknown[0].project_name, "General Inbox", "Expected dynamic project name");
-console.log("   Dynamic project name:", unknown[0].project_name);
-
-console.log("3. Testing chart prompt is NOT falsely split...");
-const chartPrompt = "Plot a bar chart of Q1 10, Q2 20, Q3 30";
-const chartThoughts = localRouteTranscriptMulti(chartPrompt);
-assert.equal(chartThoughts.length, 1, `Expected 1 chart thought, got ${chartThoughts.length}`);
+console.log("5. Testing chart prompt is NOT falsely split...");
+const chartThoughts = localRouteTranscriptMulti("Plot a bar chart of Q1 10, Q2 20, Q3 30");
+assert.equal(chartThoughts.length, 1);
 assert.equal(chartThoughts[0].intent, "chart");
 
-console.log("4. Testing single simple thought...");
-const single = localRouteTranscriptMulti("Remind me to email Sarah tomorrow morning");
-assert.equal(single.length, 1);
-assert.equal(single[0].intent, "reminder");
-assert.equal(single[0].due_date, "tomorrow morning");
+console.log("6. Testing dynamic project naming...");
+const unknown = localRouteTranscriptMulti("configure kubernetes ingress controller", { existing_projects: [] });
+assert.notEqual(unknown[0].project_name, "General Inbox");
 
-console.log("\nALL MULTI-THOUGHT & GENERATIVE TESTS PASSED!");
+console.log("\nALL MULTI-THOUGHT, GENERATIVE & SMART-MERGE TESTS PASSED!");

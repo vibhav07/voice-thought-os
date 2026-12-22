@@ -1,4 +1,4 @@
-import type { LifeProfile, Thought } from "../types";
+import type { ExistingThoughtRef, LifeProfile, Thought } from "../types";
 import {
   getSavedGeminiKey,
   localRouteTranscriptMulti,
@@ -79,6 +79,7 @@ export async function routeTranscriptMulti(
     source_url?: string;
     user_profile?: LifeProfile;
     existing_projects?: string[];
+    existing_thoughts?: ExistingThoughtRef[];
     recording_id?: string;
   }
 ): Promise<Thought[]> {

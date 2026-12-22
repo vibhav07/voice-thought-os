@@ -1,5 +1,6 @@
 import type {
   EnergyLevel,
+  ExistingThoughtRef,
   IntentType,
   LifeProfile,
   MermaidOrChartData,
@@ -42,7 +43,8 @@ const SYSTEM_PROMPT = `You are the ThoughtOS Multi-Thought Intent Router. Conver
         "mermaid": "valid mermaid flowchart syntax"
       },
       "confidence": 0.0 to 1.0,
-      "raw_transcript": "snippet for this item"
+      "raw_transcript": "snippet for this item",
+      "merge_into_thought_id": "exact existing card id from Existing Cards if this is an update/follow-up, or null if new"
     }
   ]
 }`;
@@ -594,6 +596,7 @@ export async function routeWithGeminiDirectMulti(
   options: {
     user_profile?: LifeProfile;
     existing_projects?: string[];
+    existing_thoughts?: ExistingThoughtRef[];
     source_url?: string;
     recording_id?: string;
   } = {}
@@ -608,7 +611,20 @@ export async function routeWithGeminiDirectMulti(
   const projectsBlock = options.existing_projects?.length
     ? `\nExisting Projects (reuse if matching): ${options.existing_projects.join(", ")}`
     : "";
-  const prompt = `${SYSTEM_PROMPT}${profileBlock}${projectsBlock}\nTranscript:\n${transcript}`;
+  const cardsBlock = options.existing_thoughts?.length
+    ? `\nExisting Cards (set merge_into_thought_id if update/follow-up):\n${options.existing_thoughts
+        .slice(0, 20)
+        .map(
+          (c) =>
+            `- id="${c.id}" | ${c.domain} | ${c.project_name} | "${c.title}" | tasks: ${(
+              c.action_items || []
+            )
+              .slice(0, 3)
+              .join("; ")}`
+        )
+        .join("\n")}`
+    : "";
+  const prompt = `${SYSTEM_PROMPT}${profileBlock}${projectsBlock}${cardsBlock}\nTranscript:\n${transcript}`;
 
   const res = await fetch(url, {
     method: "POST",
@@ -650,6 +666,8 @@ export async function routeWithGeminiDirectMulti(
     mermaid_or_chart_data: (item.mermaid_or_chart_data as MermaidOrChartData | null) ?? null,
     confidence: typeof item.confidence === "number" ? item.confidence : 0.88,
     raw_transcript: String(item.raw_transcript || transcript),
+    merge_into_thought_id:
+      typeof item.merge_into_thought_id === "string" ? item.merge_into_thought_id : null,
     recording_id: recordingId,
     recording_transcript: transcript,
     source_url: options.source_url || null,
