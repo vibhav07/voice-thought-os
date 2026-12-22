@@ -415,7 +415,8 @@ export function ThoughtGraph({
             {/* Raw Transcript Origin Nodes */}
             {showRecordings &&
               recordingNodes.map((rn) => {
-                const isActive = selectedId === rn.id || hoveredId === rn.id;
+                const isSelected = selectedId === rn.id;
+                const isActive = isSelected || hoveredId === rn.id;
                 const dimmed = activeId && !connected.has(rn.id);
                 return (
                   <button
@@ -424,7 +425,7 @@ export function ThoughtGraph({
                     data-testid="graph-raw-node"
                     onMouseEnter={() => setHoveredId(rn.id)}
                     onMouseLeave={() => setHoveredId(null)}
-                    onClick={() => setSelectedId(isActive ? null : rn.id)}
+                    onClick={() => setSelectedId(isSelected ? null : rn.id)}
                     style={{
                       left: `${(rn.x / CANVAS_W) * 100}%`,
                       top: `${(rn.y / CANVAS_H) * 100}%`,
@@ -457,89 +458,93 @@ export function ThoughtGraph({
               const ringCirc = 2 * Math.PI * 12;
 
               return (
-                <motion.button
+                <div
                   key={cluster.id}
-                  type="button"
-                  onClick={() =>
-                    setSelectedId(selectedId === cluster.id ? null : cluster.id)
-                  }
-                  onMouseEnter={() => setHoveredId(cluster.id)}
-                  onMouseLeave={() => setHoveredId(null)}
-                  whileHover={{ scale: 1.04 }}
-                  whileTap={{ scale: 0.97 }}
                   style={{
                     left: `${(cluster.x / CANVAS_W) * 100}%`,
                     top: `${(cluster.y / CANVAS_H) * 100}%`,
                     transform: "translate(-50%, -50%)",
                     opacity: hi ? 1 : 0.25,
                   }}
-                  className={`absolute flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left shadow-[0_8px_24px_-6px_rgba(0,0,0,0.1)] transition-opacity ${
-                    selectedId === cluster.id
-                      ? isWork
-                        ? "border-apple-blue bg-apple-blue text-white"
-                        : "border-apple-purple bg-apple-purple text-white"
-                      : "border-black/[0.08] bg-white text-ink-primary hover:border-black/20"
-                  }`}
+                  className="absolute transition-opacity"
                 >
-                  {/* Mini sprint progress ring */}
-                  <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0">
-                    <circle
-                      cx="16"
-                      cy="16"
-                      r="12"
-                      fill="none"
-                      stroke={
-                        selectedId === cluster.id
-                          ? "rgba(255,255,255,0.28)"
-                          : isWork
-                            ? "rgba(0,113,227,0.15)"
-                            : "rgba(175,82,222,0.16)"
-                      }
-                      strokeWidth="3.2"
-                    />
-                    <circle
-                      cx="16"
-                      cy="16"
-                      r="12"
-                      fill="none"
-                      stroke={
-                        selectedId === cluster.id
-                          ? "#FFFFFF"
-                          : isWork
-                            ? "#0071E3"
-                            : "#AF52DE"
-                      }
-                      strokeWidth="3.2"
-                      strokeLinecap="round"
-                      strokeDasharray={ringCirc}
-                      strokeDashoffset={ringCirc * (1 - Math.max(0.1, pct))}
-                      transform="rotate(-90 16 16)"
-                    />
-                    <text
-                      x="16"
-                      y="20"
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontWeight="700"
-                      fill={selectedId === cluster.id ? "#FFFFFF" : "#1D1D1F"}
-                    >
-                      {cluster.items.length}
-                    </text>
-                  </svg>
+                  <motion.button
+                    type="button"
+                    onClick={() =>
+                      setSelectedId(selectedId === cluster.id ? null : cluster.id)
+                    }
+                    onMouseEnter={() => setHoveredId(cluster.id)}
+                    onMouseLeave={() => setHoveredId(null)}
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.97 }}
+                    className={`flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left shadow-[0_8px_24px_-6px_rgba(0,0,0,0.1)] ${
+                      selectedId === cluster.id
+                        ? isWork
+                          ? "border-apple-blue bg-apple-blue text-white"
+                          : "border-apple-purple bg-apple-purple text-white"
+                        : "border-black/[0.08] bg-white text-ink-primary hover:border-black/20"
+                    }`}
+                  >
+                    {/* Mini sprint progress ring */}
+                    <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0">
+                      <circle
+                        cx="16"
+                        cy="16"
+                        r="12"
+                        fill="none"
+                        stroke={
+                          selectedId === cluster.id
+                            ? "rgba(255,255,255,0.28)"
+                            : isWork
+                              ? "rgba(0,113,227,0.15)"
+                              : "rgba(175,82,222,0.16)"
+                        }
+                        strokeWidth="3.2"
+                      />
+                      <circle
+                        cx="16"
+                        cy="16"
+                        r="12"
+                        fill="none"
+                        stroke={
+                          selectedId === cluster.id
+                            ? "#FFFFFF"
+                            : isWork
+                              ? "#0071E3"
+                              : "#AF52DE"
+                        }
+                        strokeWidth="3.2"
+                        strokeLinecap="round"
+                        strokeDasharray={ringCirc}
+                        strokeDashoffset={ringCirc * (1 - Math.max(0.1, pct))}
+                        transform="rotate(-90 16 16)"
+                      />
+                      <text
+                        x="16"
+                        y="20"
+                        textAnchor="middle"
+                        fontSize="10"
+                        fontWeight="700"
+                        fill={selectedId === cluster.id ? "#FFFFFF" : "#1D1D1F"}
+                      >
+                        {cluster.items.length}
+                      </text>
+                    </svg>
 
-                  <div className="leading-tight">
-                    <div className="whitespace-nowrap text-[12.5px] font-semibold tracking-[-0.01em]">
-                      {shorten(cluster.name, 22)}
+                    <div className="leading-tight">
+                      <div className="whitespace-nowrap text-[12.5px] font-semibold tracking-[-0.01em]">
+                        {shorten(cluster.name, 22)}
+                      </div>
+                      <div
+                        className={`text-[10px] font-medium ${
+                          selectedId === cluster.id ? "text-white/80" : "text-ink-tertiary"
+                        }`}
+                      >
+                        {isWork ? "Work" : "Personal"} · {cluster.doneSprints}/{cluster.totalSprints} cookies
+                      </div>
                     </div>
-                    <div
-                      className={`text-[10px] font-medium ${
-                        selectedId === cluster.id ? "text-white/80" : "text-ink-tertiary"
-                      }`}
-                    >
-                      {isWork ? "Work" : "Personal"} · {cluster.doneSprints}/{cluster.totalSprints} cookies
-                    </div>
-                  </div>
-                </motion.button>
+                  </motion.button>
+                </div>
               );
             })}
 
@@ -548,32 +553,36 @@ export function ThoughtGraph({
               const hi = !activeId || connected.has(tn.id);
               const isSelected = selectedId === tn.id;
               return (
-                <motion.button
+                <div
                   key={tn.id}
-                  type="button"
-                  onClick={() => setSelectedId(isSelected ? null : tn.id)}
-                  onMouseEnter={() => setHoveredId(tn.id)}
-                  onMouseLeave={() => setHoveredId(null)}
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.96 }}
                   style={{
                     left: `${(tn.x / CANVAS_W) * 100}%`,
                     top: `${(tn.y / CANVAS_H) * 100}%`,
                     transform: "translate(-50%, -50%)",
                     opacity: hi ? 1 : 0.22,
                   }}
-                  className={`absolute inline-flex max-w-[172px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-sm transition-opacity ${
-                    isSelected
-                      ? "border-ink-primary bg-ink-primary text-white"
-                      : "border-black/[0.08] bg-white/95 text-ink-primary hover:bg-subtle"
-                  }`}
+                  className="absolute transition-opacity"
                 >
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: INTENT_DOT[tn.thought.intent] || "#0071E3" }}
-                  />
-                  <span className="truncate">{shorten(tn.thought.title, 21)}</span>
-                </motion.button>
+                  <motion.button
+                    type="button"
+                    onClick={() => setSelectedId(isSelected ? null : tn.id)}
+                    onMouseEnter={() => setHoveredId(tn.id)}
+                    onMouseLeave={() => setHoveredId(null)}
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.96 }}
+                    className={`inline-flex max-w-[172px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-sm ${
+                      isSelected
+                        ? "border-ink-primary bg-ink-primary text-white"
+                        : "border-black/[0.08] bg-white/95 text-ink-primary hover:bg-subtle"
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: INTENT_DOT[tn.thought.intent] || "#0071E3" }}
+                    />
+                    <span className="truncate">{shorten(tn.thought.title, 21)}</span>
+                  </motion.button>
+                </div>
               );
             })}
           </div>
@@ -587,7 +596,7 @@ export function ThoughtGraph({
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              className="absolute bottom-4 left-4 right-4 rounded-2xl border border-black/[0.08] bg-white/95 p-4 shadow-apple-lg backdrop-blur-xl sm:left-auto sm:w-[340px]"
+              className="absolute bottom-4 left-4 right-4 z-20 rounded-2xl border border-black/[0.08] bg-white/95 p-4 shadow-apple-lg backdrop-blur-xl sm:left-auto sm:w-[340px]"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>

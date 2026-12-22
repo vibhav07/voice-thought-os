@@ -84,7 +84,7 @@ Split distinct items into separate objects inside a STRICT JSON object (no markd
   ]
 }
 Rules:
-- NEVER drop any distinct task mentioned in the transcript! If the user says "file US visa docs, book flight tickets for trip on 24th, pack bags", either make each its own item OR ensure EVERY single one is an explicit micro_task. Prefer separate items when actions are distinct.
+- ZERO OMISSIONS: Before responding, count EVERY distinct action/topic mentioned in the transcript (even short errands at the very end like "hit the gym" and "buy groceries") and emit a separate thought (or explicit micro_task when tightly grouped) for EVERY single one. Never drop the last items in a list.
 - Keep tightly coupled compound phrases together (e.g. "work on depaging and costing" is ONE item).
 - Group related travel items (e.g. flight tickets + pack bags) under the same "Travel & Trip Planning" project.
 - Classify domain accurately: resume, career, costing, depaging, product demos, specs, team meetings, client deliverables -> "work"; visa/passport, personal travel/trips, gym/fitness, groceries/shopping -> "personal".
