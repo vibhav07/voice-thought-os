@@ -26,6 +26,7 @@ import type {
   GamificationStats,
   IntentType,
   LifeProfile,
+  RawTranscript,
   Thought,
   UserPreferences,
 } from "./types";
@@ -57,6 +58,7 @@ import { OnboardingFlow } from "./components/OnboardingFlow";
 import { VoiceCapture } from "./components/VoiceCapture";
 import { FocusRings } from "./components/FocusRings";
 import { ThoughtCard } from "./components/ThoughtCard";
+import { RawTranscriptsView } from "./components/RawTranscriptsView";
 import { ThoughtGraph } from "./components/ThoughtGraph";
 import { DicePomodoro } from "./components/DicePomodoro";
 import { StructureLifeDeck } from "./components/StructureLifeDeck";
@@ -85,7 +87,9 @@ export default function App() {
     () => typeof window !== "undefined" && window.location.hash.includes("type=recovery")
   );
   const [activeTab, setActiveTab] = useState<AppTab>("inbox");
+  const [captureView, setCaptureView] = useState<"ideas" | "raw">("ideas");
   const [thoughts, setThoughts] = useState<Thought[]>([]);
+  const [recordings, setRecordings] = useState<RawTranscript[]>([]);
   const [prefs, setPrefs] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [stats, setStats] = useState<GamificationStats>(DEFAULT_GAMIFICATION);
   const [simulateTranscripts, setSimulateTranscripts] = useState<string[]>(
@@ -173,6 +177,13 @@ export default function App() {
         if (mounted) setStats(freshStats);
       }
 
+      const existingRecs = await userDb!.recordings
+        .orderBy("created_at")
+        .reverse()
+        .toArray()
+        .catch(() => [] as RawTranscript[]);
+      if (mounted) setRecordings(existingRecs);
+
       if (session!.isCloud) {
         const cloud = await fetchCloudState(session!.userId).catch(() => null);
         if (cloud && mounted) {
@@ -222,6 +233,36 @@ export default function App() {
     };
   }, [session, userDb]);
 
+  const allRecordings = useMemo(() => {
+    const byId = new Map<string, RawTranscript>();
+    for (const r of recordings) {
+      byId.set(r.id, r);
+    }
+    // Group any synced/legacy/demo thoughts that don't have a local RawTranscript row yet
+    const synthetic = new Map<string, RawTranscript>();
+    for (const t of thoughts) {
+      const rid = t.recording_id || `legacy-${t.id}`;
+      if (byId.has(rid)) continue;
+      const existing = synthetic.get(rid);
+      const text = t.recording_transcript || t.raw_transcript || t.summary || t.title;
+      if (existing) {
+        if (!existing.thought_ids.includes(t.id)) existing.thought_ids.push(t.id);
+        if (t.created_at < existing.created_at) existing.created_at = t.created_at;
+      } else {
+        synthetic.set(rid, {
+          id: rid,
+          created_at: t.created_at,
+          transcript: text,
+          engine: t.provider || "on-device-router",
+          thought_ids: [t.id],
+        });
+      }
+    }
+    return [...byId.values(), ...synthetic.values()].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at)
+    );
+  }, [recordings, thoughts]);
+
   const existingProjects = useMemo(() => {
     const names = new Set<string>();
     for (const t of thoughts) {
@@ -253,65 +294,88 @@ export default function App() {
     return next;
   };
 
+  const formatToastProvider = (provider?: string): string => {
+    if (provider === "edge-qwen2.5") return " · Qwen2.5";
+    if (provider === "edge-smollm2") return " · Local AI";
+    if (provider === "supabase-edge-groq") return " · Groq AI";
+    if (provider === "supabase-edge-gemini") return " · Gemini Edge";
+    if (provider === "supabase-edge-fallback") return " · Edge Smart";
+    if (provider === "gemini-direct") return " · Gemini";
+    if (provider === "on-device-fallback") return " · Fallback";
+    return "";
+  };
+
   const handleCapture = async (transcript: string): Promise<Thought[]> => {
     if (!userDb) return [];
     setIsRouting(true);
+    const recordingId = `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     try {
       const routedList = await routeTranscriptMulti(transcript, {
         demoMode,
         user_profile: prefs.life_profile,
         existing_projects: existingProjects,
+        recording_id: recordingId,
       });
       if (routedList.length === 0) return [];
 
-      await userDb.thoughts.bulkPut(routedList);
+      const stampedList = routedList.map((item) => ({
+        ...item,
+        recording_id: item.recording_id || recordingId,
+        recording_transcript: item.recording_transcript || transcript,
+      }));
+      const rawRec: RawTranscript = {
+        id: recordingId,
+        created_at: new Date().toISOString(),
+        transcript,
+        engine: stampedList[0].provider || "on-device-router",
+        thought_ids: stampedList.map((t) => t.id),
+      };
+
+      await Promise.all([
+        userDb.thoughts.bulkPut(stampedList),
+        userDb.recordings.put(rawRec),
+      ]);
       if (session?.isCloud) {
         await Promise.all(
-          routedList.map((item) =>
+          stampedList.map((item) =>
             upsertCloudThought(session.userId, item).catch(() => undefined)
           )
         );
       }
-      setThoughts((prev) => [...routedList, ...prev]);
+      setThoughts((prev) => [...stampedList, ...prev]);
+      setRecordings((prev) => [rawRec, ...prev]);
 
-      const count = routedList.length;
+      const count = stampedList.length;
       await bumpStats({
         today_captures: count,
         xp: Math.min(60, 15 * count),
         hp: Math.min(20, 5 * count),
       });
 
-      const undoIds = routedList.map((t) => t.id);
+      const undoIds = stampedList.map((t) => t.id);
+      const providerTag = formatToastProvider(stampedList[0].provider);
       if (count > 1) {
         const uniqueProjects = new Set(
-          routedList.map((t) => t.project_name || t.project_tag)
+          stampedList.map((t) => t.project_name || t.project_tag)
         ).size;
-        const providerTag =
-          routedList[0].provider === "edge-smollm2"
-            ? " · Local AI"
-            : routedList[0].provider?.startsWith("supabase-edge")
-              ? " · Edge AI"
-              : routedList[0].provider === "gemini-direct"
-                ? " · Gemini"
-                : "";
         showToast(
-          `Split into ${count} thoughts across ${uniqueProjects} project${
+          `Split into ${count} ideas across ${uniqueProjects} project${
             uniqueProjects === 1 ? "" : "s"
           }${providerTag}`,
           undoIds
         );
       } else {
-        const single = routedList[0];
+        const single = stampedList[0];
         const mergedInto = existingProjects.includes(single.project_name || "");
         const domainLabel = single.domain === "work" ? "Work" : "Personal";
         showToast(
           `${mergedInto ? "Merged into" : "Created"} ${domainLabel} · ${
             single.project_name || single.project_tag
-          }`,
+          }${providerTag}`,
           undoIds
         );
       }
-      return routedList;
+      return stampedList;
     } catch {
       const localFallback: Thought = {
         id: `local-${Date.now()}`,
@@ -339,13 +403,97 @@ export default function App() {
         mermaid_or_chart_data: null,
         confidence: 0.78,
         raw_transcript: transcript,
+        recording_id: recordingId,
+        recording_transcript: transcript,
         provider: "offline-local",
       };
-      await userDb.thoughts.put(localFallback);
+      const rawRec: RawTranscript = {
+        id: recordingId,
+        created_at: localFallback.created_at,
+        transcript,
+        engine: "offline-local",
+        thought_ids: [localFallback.id],
+      };
+      await Promise.all([
+        userDb.thoughts.put(localFallback),
+        userDb.recordings.put(rawRec),
+      ]);
       setThoughts((prev) => [localFallback, ...prev]);
+      setRecordings((prev) => [rawRec, ...prev]);
       await bumpStats({ today_captures: 1, xp: 10, hp: 5 });
       showToast("Saved offline", [localFallback.id]);
       return [localFallback];
+    } finally {
+      setIsRouting(false);
+    }
+  };
+
+  const handleRestructure = async (rec: RawTranscript) => {
+    if (!userDb) return;
+    setIsRouting(true);
+    try {
+      const oldIds = thoughts
+        .filter((t) => t.recording_id === rec.id || rec.thought_ids.includes(t.id))
+        .map((t) => t.id);
+
+      const remainingProjects = Array.from(
+        new Set(
+          thoughts
+            .filter((t) => !oldIds.includes(t.id) && t.project_name)
+            .map((t) => t.project_name!)
+        )
+      );
+
+      const nextList = await routeTranscriptMulti(rec.transcript, {
+        demoMode,
+        user_profile: prefs.life_profile,
+        existing_projects: remainingProjects,
+        recording_id: rec.id,
+      });
+      if (nextList.length === 0) return;
+
+      const stamped = nextList.map((t) => ({
+        ...t,
+        recording_id: rec.id,
+        recording_transcript: rec.transcript,
+      }));
+      const updatedRec: RawTranscript = {
+        ...rec,
+        engine: stamped[0].provider || "on-device-router",
+        thought_ids: stamped.map((t) => t.id),
+      };
+
+      if (oldIds.length > 0) {
+        await userDb.thoughts.bulkDelete(oldIds);
+        if (session?.isCloud) {
+          await Promise.all(
+            oldIds.map((id) => deleteCloudThought(session.userId, id).catch(() => undefined))
+          );
+        }
+      }
+      await Promise.all([
+        userDb.thoughts.bulkPut(stamped),
+        userDb.recordings.put(updatedRec),
+      ]);
+      if (session?.isCloud) {
+        await Promise.all(
+          stamped.map((t) => upsertCloudThought(session.userId, t).catch(() => undefined))
+        );
+      }
+
+      const oldSet = new Set(oldIds);
+      setThoughts((prev) => [...stamped, ...prev.filter((t) => !oldSet.has(t.id))]);
+      setRecordings((prev) => {
+        const exists = prev.some((r) => r.id === rec.id);
+        return exists
+          ? prev.map((r) => (r.id === rec.id ? updatedRec : r))
+          : [updatedRec, ...prev];
+      });
+      showToast(
+        `Re-structured into ${stamped.length} idea${stamped.length === 1 ? "" : "s"}${formatToastProvider(
+          stamped[0].provider
+        )}`
+      );
     } finally {
       setIsRouting(false);
     }
@@ -377,15 +525,27 @@ export default function App() {
 
   const handleUndo = async (ids: string[]) => {
     if (!userDb || ids.length === 0) return;
+    const idSet = new Set(ids);
+    const affectedRecIds = Array.from(
+      new Set(
+        thoughts
+          .filter((t) => idSet.has(t.id) && t.recording_id)
+          .map((t) => t.recording_id!)
+      )
+    );
     await userDb.thoughts.bulkDelete(ids);
+    if (affectedRecIds.length > 0) {
+      await userDb.recordings.bulkDelete(affectedRecIds);
+      const recSet = new Set(affectedRecIds);
+      setRecordings((prev) => prev.filter((r) => !recSet.has(r.id)));
+    }
     if (session?.isCloud) {
       await Promise.all(
         ids.map((id) => deleteCloudThought(session.userId, id).catch(() => undefined))
       );
     }
-    const idSet = new Set(ids);
     setThoughts((prev) => prev.filter((t) => !idSet.has(t.id)));
-    setToast({ msg: ids.length > 1 ? `Undid ${ids.length} thoughts` : "Undone" });
+    setToast({ msg: ids.length > 1 ? `Undid ${ids.length} ideas` : "Undone" });
     window.setTimeout(() => setToast(null), 1800);
   };
 
@@ -740,108 +900,167 @@ export default function App() {
               onOpenDice={() => setActiveTab("dice")}
             />
 
-            <div className="mt-8 mb-5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-0.5 overflow-x-auto rounded-full bg-subtle p-1 no-scrollbar">
-                {INTENT_FILTERS.map((f) => {
-                  const active = intentFilter === f.id;
+            {/* Ideas | Raw Transcripts Segmented Switch */}
+            <div className="mt-8 mb-4 flex items-center justify-between gap-3">
+              <div className="inline-flex rounded-full bg-subtle p-1">
+                {(
+                  [
+                    { id: "ideas", label: "Ideas", count: thoughts.length },
+                    { id: "raw", label: "Raw", count: allRecordings.length },
+                  ] as const
+                ).map((v) => {
+                  const active = captureView === v.id;
                   return (
                     <button
-                      key={f.id}
+                      key={v.id}
                       type="button"
-                      onClick={() => setIntentFilter(f.id)}
-                      data-testid={`filter-${f.id}`}
-                      className={`relative shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                      data-testid={`view-${v.id}`}
+                      onClick={() => setCaptureView(v.id)}
+                      className={`relative inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
                         active ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
                       }`}
                     >
                       {active && (
                         <motion.span
-                          layoutId="segmentedPill"
-                          transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                          layoutId="captureViewPill"
+                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
                           className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
                         />
                       )}
-                      <span className="relative z-10 flex items-center gap-1">
-                        <span>{f.label}</span>
-                        <span className="tabular-nums text-[10px] text-ink-tertiary">
-                          {counts[f.id] || 0}
-                        </span>
+                      <span className="relative z-10">{v.label}</span>
+                      <span className="relative z-10 tabular-nums text-[10px] text-ink-tertiary">
+                        {v.count}
                       </span>
                     </button>
                   );
                 })}
               </div>
-
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <select
-                    value={projectFilter}
-                    onChange={(e) => setProjectFilter(e.target.value)}
-                    aria-label="Filter by project"
-                    className="appearance-none rounded-full bg-subtle py-1.5 pl-3 pr-7 text-xs font-medium text-ink-secondary focus:outline-none focus:ring-2 focus:ring-apple-blue/20 cursor-pointer"
-                  >
-                    <option value="all">All projects</option>
-                    {existingProjects.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 text-ink-tertiary" />
-                </div>
-
-                <div className="relative flex-1 sm:w-44">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary" />
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search"
-                    className="w-full rounded-full bg-subtle py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-apple-blue/20"
-                  />
-                </div>
-              </div>
+              <span className="hidden text-[11px] text-ink-tertiary sm:inline">
+                {captureView === "raw"
+                  ? "Original transcripts · tap Re-structure to re-run AI"
+                  : "Auto-split & structured ideas"}
+              </span>
             </div>
 
-            {filtered.length === 0 ? (
-              <motion.div
-                key="empty-state"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="rounded-[24px] border border-black/[0.06] bg-white p-12 text-center"
-              >
-                <p className="text-sm font-medium text-ink-primary">
-                  {thoughts.length === 0 ? "Your private vault is ready" : "No matching thoughts"}
-                </p>
-                <p className="mt-1 text-xs text-ink-secondary">
-                  Tap the mic orb above to capture your first thought.
-                </p>
-              </motion.div>
+            {captureView === "raw" ? (
+              <RawTranscriptsView
+                recordings={allRecordings}
+                thoughts={thoughts}
+                isRouting={isRouting}
+                onRestructure={handleRestructure}
+                onSelectThought={(item) => {
+                  setCaptureView("ideas");
+                  setIntentFilter("all");
+                  setProjectFilter(item.project_name || "all");
+                  setSearch("");
+                }}
+              />
             ) : (
-              <motion.div
-                key="thought-grid"
-                layout
-                initial={false}
-                animate={{ opacity: 1 }}
-                className="grid grid-cols-1 gap-4 lg:grid-cols-2"
-              >
-                <AnimatePresence mode="popLayout">
-                  {filtered.map((thought, idx) => (
-                    <ThoughtCard
-                      key={thought.id}
-                      thought={thought}
-                      index={idx}
-                      cookiesCompleted={stats.cookies_completed}
-                      onUpdate={(u) => void handleUpdate(u)}
-                      onDelete={(id) => void handleDelete(id)}
-                      onExportMarkdown={(t) => void handleExportMarkdown(t)}
-                      onPushGoogle={(t) => void handlePushGoogle(t)}
-                      onDownloadIcs={(t) => handleDownloadIcs(t)}
-                      onToggleMicroTask={(tid, mid) => void handleToggleMicroTask(tid, mid)}
-                      onStartSprint={handleStartSprint}
-                    />
-                  ))}
-                </AnimatePresence>
-              </motion.div>
+              <>
+                <div className="mb-5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-0.5 overflow-x-auto rounded-full bg-subtle p-1 no-scrollbar">
+                    {INTENT_FILTERS.map((f) => {
+                      const active = intentFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setIntentFilter(f.id)}
+                          data-testid={`filter-${f.id}`}
+                          className={`relative shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                            active ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="segmentedPill"
+                              transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                              className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
+                            />
+                          )}
+                          <span className="relative z-10 flex items-center gap-1">
+                            <span>{f.label}</span>
+                            <span className="tabular-nums text-[10px] text-ink-tertiary">
+                              {counts[f.id] || 0}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <select
+                        value={projectFilter}
+                        onChange={(e) => setProjectFilter(e.target.value)}
+                        aria-label="Filter by project"
+                        className="appearance-none rounded-full bg-subtle py-1.5 pl-3 pr-7 text-xs font-medium text-ink-secondary focus:outline-none focus:ring-2 focus:ring-apple-blue/20 cursor-pointer"
+                      >
+                        <option value="all">All projects</option>
+                        {existingProjects.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 text-ink-tertiary" />
+                    </div>
+
+                    <div className="relative flex-1 sm:w-44">
+                      <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary" />
+                      <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search"
+                        className="w-full rounded-full bg-subtle py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-apple-blue/20"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {filtered.length === 0 ? (
+                  <motion.div
+                    key="empty-state"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="rounded-[24px] border border-black/[0.06] bg-white p-12 text-center"
+                  >
+                    <p className="text-sm font-medium text-ink-primary">
+                      {thoughts.length === 0 ? "Your private vault is ready" : "No matching thoughts"}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-secondary">
+                      Tap the mic orb above to capture your first thought.
+                    </p>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="thought-grid"
+                    layout
+                    initial={false}
+                    animate={{ opacity: 1 }}
+                    className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+                  >
+                    <AnimatePresence mode="popLayout">
+                      {filtered.map((thought, idx) => (
+                        <ThoughtCard
+                          key={thought.id}
+                          thought={thought}
+                          index={idx}
+                          cookiesCompleted={stats.cookies_completed}
+                          onUpdate={(u) => void handleUpdate(u)}
+                          onDelete={(id) => void handleDelete(id)}
+                          onExportMarkdown={(t) => void handleExportMarkdown(t)}
+                          onPushGoogle={(t) => void handlePushGoogle(t)}
+                          onDownloadIcs={(t) => handleDownloadIcs(t)}
+                          onToggleMicroTask={(tid, mid) => void handleToggleMicroTask(tid, mid)}
+                          onStartSprint={handleStartSprint}
+                        />
+                      ))}
+                    </AnimatePresence>
+                  </motion.div>
+                )}
+              </>
             )}
           </>
         )}

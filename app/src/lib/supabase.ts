@@ -97,6 +97,7 @@ export async function invokeSupabaseRouteEdge(
   options: {
     user_profile?: LifeProfile;
     existing_projects?: string[];
+    recording_id?: string;
   } = {}
 ): Promise<Thought[] | null> {
   if (!supabase) return null;
@@ -114,7 +115,12 @@ export async function invokeSupabaseRouteEdge(
     if (error || !data || !Array.isArray(data.thoughts) || data.thoughts.length === 0) {
       return null;
     }
-    return data.thoughts as Thought[];
+    const recordingId = options.recording_id || `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    return (data.thoughts as Thought[]).map((t) => ({
+      ...t,
+      recording_id: t.recording_id || recordingId,
+      recording_transcript: t.recording_transcript || transcript,
+    }));
   } catch {
     return null;
   }

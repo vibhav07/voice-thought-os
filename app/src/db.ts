@@ -1,10 +1,11 @@
 import Dexie, { type Table } from "dexie";
-import type { GamificationStats, Thought, UserPreferences } from "./types";
+import type { GamificationStats, RawTranscript, Thought, UserPreferences } from "./types";
 
 export class ThoughtOSDatabase extends Dexie {
   thoughts!: Table<Thought, string>;
   preferences!: Table<UserPreferences, string>;
   gamification!: Table<GamificationStats, string>;
+  recordings!: Table<RawTranscript, string>;
 
   constructor(dbName: string) {
     super(dbName);
@@ -15,6 +16,12 @@ export class ThoughtOSDatabase extends Dexie {
       thoughts: "id, intent, domain, project_name, project_tag, created_at, confidence",
       preferences: "id",
       gamification: "id",
+    });
+    this.version(3).stores({
+      thoughts: "id, intent, domain, project_name, project_tag, recording_id, created_at, confidence",
+      preferences: "id",
+      gamification: "id",
+      recordings: "id, created_at",
     });
   }
 }

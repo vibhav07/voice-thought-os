@@ -79,61 +79,82 @@ export async function routeTranscriptMulti(
     source_url?: string;
     user_profile?: LifeProfile;
     existing_projects?: string[];
+    recording_id?: string;
   }
 ): Promise<Thought[]> {
   const mode = getAiEngine();
   const isLocalHost =
     window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
   const directKey = getSavedGeminiKey();
+  const recordingId =
+    options.recording_id || `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const opts = { ...options, recording_id: recordingId };
 
-  // Explicit Instant mode (offline deterministic multi-clause splitter)
+  const stamp = (items: Thought[]) =>
+    items.map((item) => ({
+      ...item,
+      recording_id: item.recording_id || recordingId,
+      recording_transcript: item.recording_transcript || transcript,
+    }));
+
+  // Explicit Instant mode (offline deterministic multi-clause structurer)
   if (mode === "instant") {
-    return localRouteTranscriptMulti(transcript, options);
+    return stamp(localRouteTranscriptMulti(transcript, opts));
   }
 
-  // Explicit Local Edge AI mode (in-browser SmolLM2-360M)
+  // Explicit Local Edge AI mode (in-browser Qwen2.5-0.5B)
   if (mode === "edge-local") {
     if (isEdgeModelReady()) {
-      return routeWithEdgeModel(transcript, options);
+      return stamp(await routeWithEdgeModel(transcript, opts));
     }
-    return localRouteTranscriptMulti(transcript, options);
+    return stamp(
+      localRouteTranscriptMulti(transcript, opts).map((t) => ({
+        ...t,
+        provider: "on-device-fallback",
+      }))
+    );
   }
 
   // Explicit Supabase Edge Function mode
   if (mode === "supabase-edge") {
     if (isSupabaseConfigured) {
-      const edgeRes = await invokeSupabaseRouteEdge(transcript, options);
-      if (edgeRes && edgeRes.length > 0) return edgeRes;
+      const edgeRes = await invokeSupabaseRouteEdge(transcript, opts);
+      if (edgeRes && edgeRes.length > 0) return stamp(edgeRes);
     }
     if (directKey) {
       try {
-        return await routeWithGeminiDirectMulti(transcript, directKey, options);
+        return stamp(await routeWithGeminiDirectMulti(transcript, directKey, opts));
       } catch {
-        // Fall through to instant splitter
+        // Fall through to instant structurer
       }
     }
-    return localRouteTranscriptMulti(transcript, options);
+    return stamp(
+      localRouteTranscriptMulti(transcript, opts).map((t) => ({
+        ...t,
+        provider: "on-device-fallback",
+      }))
+    );
   }
 
   // Auto mode priority:
   // 1. Supabase Edge Function (if configured & deployed)
   if (isSupabaseConfigured) {
-    const edgeRes = await invokeSupabaseRouteEdge(transcript, options);
-    if (edgeRes && edgeRes.length > 0) return edgeRes;
+    const edgeRes = await invokeSupabaseRouteEdge(transcript, opts);
+    if (edgeRes && edgeRes.length > 0) return stamp(edgeRes);
   }
 
   // 2. Saved on-device Gemini free-tier key
   if (directKey) {
     try {
-      return await routeWithGeminiDirectMulti(transcript, directKey, options);
+      return stamp(await routeWithGeminiDirectMulti(transcript, directKey, opts));
     } catch {
       // Fall through cleanly
     }
   }
 
-  // 3. Downloaded in-browser SmolLM2-360M edge model
+  // 3. Downloaded in-browser Qwen2.5-0.5B edge model
   if (isEdgeModelReady()) {
-    return routeWithEdgeModel(transcript, options);
+    return stamp(await routeWithEdgeModel(transcript, opts));
   }
 
   // 4. Local backend proxy when running on localhost
@@ -153,15 +174,15 @@ export async function routeTranscriptMulti(
       });
       if (res.ok) {
         const single = (await res.json()) as Thought;
-        return [single];
+        return stamp([single]);
       }
     } catch {
-      // Fall through to instant splitter
+      // Fall through to instant structurer
     }
   }
 
-  // 5. Instant offline multi-clause splitter (always works in <2 ms)
-  return localRouteTranscriptMulti(transcript, options);
+  // 5. Instant offline generative structurer (always works in <2 ms)
+  return stamp(localRouteTranscriptMulti(transcript, opts));
 }
 
 export async function routeTranscript(

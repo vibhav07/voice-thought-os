@@ -47,11 +47,21 @@ export interface Thought {
   mermaid_or_chart_data: MermaidOrChartData | null;
   confidence: number;
   raw_transcript?: string;
+  recording_id?: string;
+  recording_transcript?: string;
   provider?: string;
   latency_ms?: number;
   source_url?: string | null;
   source_title?: string | null;
   synced_google?: boolean;
+}
+
+export interface RawTranscript {
+  id: string;
+  created_at: string;
+  transcript: string;
+  engine: string;
+  thought_ids: string[];
 }
 
 export interface LifeProfile {

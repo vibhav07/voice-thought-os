@@ -1,4 +1,4 @@
-import type { IntentType, LifeProfile, Thought } from "../types";
+import type { IntentType, LifeProfile, MicroTask, Thought } from "../types";
 import { localRouteThought, localRouteTranscriptMulti } from "./localRouter";
 
 export type EdgeModelStatus = "idle" | "downloading" | "ready" | "error";
@@ -10,7 +10,7 @@ export interface EdgeModelState {
   device?: "webgpu" | "wasm";
 }
 
-export const EDGE_MODEL_ID = "HuggingFaceTB/SmolLM2-360M-Instruct";
+export const EDGE_MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct";
 
 type TextGenPipeline = (
   messages: { role: string; content: string }[],
@@ -20,7 +20,7 @@ type TextGenPipeline = (
 let modelState: EdgeModelState = {
   status: "idle",
   progress: 0,
-  message: "Not downloaded (~230 MB one-time cache)",
+  message: "Not downloaded (~350 MB one-time cache)",
 };
 
 let generatorInstance: TextGenPipeline | null = null;
@@ -75,7 +75,7 @@ export async function preloadEdgeModel(): Promise<boolean> {
       emitState({
         status: "downloading",
         progress: 2,
-        message: `Loading SmolLM2-360M (${device.toUpperCase()})…`,
+        message: `Loading Qwen2.5-0.5B (${device.toUpperCase()})…`,
         device,
       });
 
@@ -106,7 +106,7 @@ export async function preloadEdgeModel(): Promise<boolean> {
             emitState({
               status: "downloading",
               progress: Math.max(5, Math.min(98, avg)),
-              message: `Downloading ${device.toUpperCase()} model · ${avg}%`,
+              message: `Downloading ${device.toUpperCase()} Qwen2.5-0.5B · ${avg}%`,
               device,
             });
           } else if (info.status === "initiate" && info.file) {
@@ -123,7 +123,7 @@ export async function preloadEdgeModel(): Promise<boolean> {
       emitState({
         status: "ready",
         progress: 100,
-        message: `Ready on-device (${device.toUpperCase()})`,
+        message: `Qwen2.5-0.5B ready (${device.toUpperCase()})`,
         device,
       });
       return true;
@@ -132,7 +132,7 @@ export async function preloadEdgeModel(): Promise<boolean> {
       const msg =
         err instanceof Error
           ? err.message
-          : "Could not initialize local edge model on this device.";
+          : "Could not initialize local Qwen2.5-0.5B model on this device.";
       emitState({
         status: "error",
         progress: 0,
@@ -149,31 +149,35 @@ export async function preloadEdgeModel(): Promise<boolean> {
 
 interface CompactEdgeItem {
   title?: string;
+  summary?: string;
   domain?: string;
   project_name?: string;
   intent?: string;
   due_date?: string | null;
+  steps?: string[];
 }
 
-function parseEdgeItems(generatedText: string): CompactEdgeItem[] | null {
+function parseEdgeItemsRecovering(generatedText: string): CompactEdgeItem[] {
   const cleaned = generatedText
     .replace(/```(?:json)?/gi, "")
     .replace(/```/g, "")
     .trim();
 
+  // Attempt clean array parse
   const arrStart = cleaned.indexOf("[");
   const arrEnd = cleaned.lastIndexOf("]");
   if (arrStart !== -1 && arrEnd > arrStart) {
     try {
       const parsed = JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as CompactEdgeItem[];
+        return parsed.filter((x) => x && typeof x === "object") as CompactEdgeItem[];
       }
     } catch {
-      // Fall through to object parse
+      // Fall through to per-object recovery
     }
   }
 
+  // Attempt wrapper object parse
   const objStart = cleaned.indexOf("{");
   const objEnd = cleaned.lastIndexOf("}");
   if (objStart !== -1 && objEnd > objStart) {
@@ -184,11 +188,37 @@ function parseEdgeItems(generatedText: string): CompactEdgeItem[] | null {
       }
       if (parsed?.title) return [parsed as CompactEdgeItem];
     } catch {
-      return null;
+      // Fall through to regex per-item recovery
     }
   }
 
-  return null;
+  // Per-item recovery: extract any complete {...} JSON object from truncated output
+  const recovered: CompactEdgeItem[] = [];
+  const matches = cleaned.match(/\{[^{}]*"title"\s*:\s*"[^"]+"[^{}]*\}/g) || [];
+  for (const snippet of matches) {
+    try {
+      const obj = JSON.parse(snippet) as CompactEdgeItem;
+      if (obj.title && obj.title.trim().length > 1) recovered.push(obj);
+    } catch {
+      // Skip malformed item
+    }
+  }
+  return recovered;
+}
+
+function buildModelCookies(steps: string[], ts: number, idx: number): MicroTask[] {
+  return steps
+    .filter((s) => typeof s === "string" && s.trim().length > 3)
+    .slice(0, 3)
+    .map((s, sIdx) => ({
+      id: `mt-qwen-${ts}-${idx}-${sIdx + 1}`,
+      title: s.trim(),
+      duration_min: 15,
+      energy: sIdx === 0 ? "low" : "medium",
+      hp_tier: sIdx === 0 ? "low" : "medium",
+      xp: sIdx === 0 ? 25 : 45,
+      done: false,
+    }));
 }
 
 export async function routeWithEdgeModel(
@@ -197,23 +227,40 @@ export async function routeWithEdgeModel(
     user_profile?: LifeProfile;
     existing_projects?: string[];
     source_url?: string;
+    recording_id?: string;
   } = {}
 ): Promise<Thought[]> {
+  const ts = Date.now();
+  const recordingId =
+    options.recording_id || `rec-${ts}-${Math.random().toString(36).slice(2, 6)}`;
+
   if (!isEdgeModelReady() || !generatorInstance) {
-    return localRouteTranscriptMulti(transcript, options);
+    return localRouteTranscriptMulti(transcript, { ...options, recording_id: recordingId }).map(
+      (t) => ({ ...t, provider: "on-device-fallback" })
+    );
   }
 
   const started = performance.now();
   const projectsHint = options.existing_projects?.length
-    ? ` Existing projects: ${options.existing_projects.slice(0, 8).join(", ")}.`
+    ? ` Reuse matching existing projects: ${options.existing_projects.slice(0, 8).join(", ")}.`
     : "";
 
+  // Compact 1-shot worked JSON example drastically improves Qwen2.5-0.5B accuracy
   const messages = [
     {
       role: "system",
       content:
-        'Split a voice note into separate tasks/ideas. Reply ONLY with a JSON array: [{"title":"...","domain":"work"|"personal","project_name":"...","intent":"reminder"|"idea"|"note","due_date":null|"24th"}]. Keep compound phrases like "work on depaging and costing" as one item.' +
+        'You split a voice transcript into separate structured tasks and rewrite each with a clean title, 1-sentence summary, and 2 short steps. Reply ONLY with a JSON array.' +
         projectsHint,
+    },
+    {
+      role: "user",
+      content: "buy milk, prep Q2 deck by Friday",
+    },
+    {
+      role: "assistant",
+      content:
+        '[{"title":"Buy Milk","summary":"Pick up milk on the next grocery run.","domain":"personal","project_name":"Personal Ops & Admin","intent":"reminder","due_date":null,"steps":["Add milk to grocery list","Pick up milk from store"]},{"title":"Prepare Q2 Deck","summary":"Draft and polish slides for Q2 review before Friday.","domain":"work","project_name":"Q1 Product Roadmap","intent":"reminder","due_date":"Friday","steps":["Outline key Q2 slide topics","Draft metrics and finalize deck"]}]',
     },
     {
       role: "user",
@@ -223,7 +270,7 @@ export async function routeWithEdgeModel(
 
   try {
     const output = await generatorInstance(messages, {
-      max_new_tokens: 320,
+      max_new_tokens: 480,
       temperature: 0.1,
       do_sample: false,
       return_full_text: false,
@@ -239,9 +286,11 @@ export async function routeWithEdgeModel(
       rawText = String(last?.content || "");
     }
 
-    const parsedItems = parseEdgeItems(rawText);
-    if (!parsedItems || parsedItems.length === 0) {
-      return localRouteTranscriptMulti(transcript, options);
+    const parsedItems = parseEdgeItemsRecovering(rawText);
+    if (parsedItems.length === 0) {
+      return localRouteTranscriptMulti(transcript, { ...options, recording_id: recordingId }).map(
+        (t) => ({ ...t, provider: "on-device-fallback" })
+      );
     }
 
     const latencyMs = Number((performance.now() - started).toFixed(2));
@@ -256,8 +305,11 @@ export async function routeWithEdgeModel(
         const enriched = localRouteThought(title, {
           ...options,
           existing_projects: knownProjects,
+          recording_id: recordingId,
+          recording_transcript: transcript,
         });
-        const projectName = item.project_name?.trim() || enriched.project_name || "General Inbox";
+        const projectName =
+          item.project_name?.trim() || enriched.project_name || "General Inbox";
         if (!knownProjects.some((p) => p.toLowerCase() === projectName.toLowerCase())) {
           knownProjects.push(projectName);
         }
@@ -268,21 +320,36 @@ export async function routeWithEdgeModel(
           item.domain === "work" || item.domain === "personal"
             ? item.domain
             : enriched.domain;
+        const modelSteps = Array.isArray(item.steps) ? item.steps : [];
+        const microTasks =
+          modelSteps.length >= 1
+            ? buildModelCookies(modelSteps, ts, idx)
+            : enriched.micro_tasks;
 
         return {
           ...enriched,
-          id: `thought-edge-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          id: `thought-qwen-${ts}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
           title: title[0].toUpperCase() + title.slice(1),
+          summary:
+            typeof item.summary === "string" && item.summary.trim().length > 6
+              ? item.summary.trim()
+              : enriched.summary,
+          action_items: modelSteps.length >= 1 ? modelSteps : enriched.action_items,
+          micro_tasks: microTasks,
           intent,
           domain,
           project_name: projectName,
           due_date: item.due_date ?? enriched.due_date,
-          raw_transcript: transcript,
-          provider: "edge-smollm2",
+          raw_transcript: title,
+          recording_id: recordingId,
+          recording_transcript: transcript,
+          provider: "edge-qwen2.5",
           latency_ms: latencyMs,
         };
       });
   } catch {
-    return localRouteTranscriptMulti(transcript, options);
+    return localRouteTranscriptMulti(transcript, { ...options, recording_id: recordingId }).map(
+      (t) => ({ ...t, provider: "on-device-fallback" })
+    );
   }
 }

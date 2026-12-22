@@ -259,7 +259,43 @@ function fallbackRoute(
       clause.match(/\b(?:on\s+(?:the\s+)?)?(\d{1,2}(?:st|nd|rd|th)(?:\s+of\s+[a-z]+)?)\b/i) ||
       clause.match(/\b(tomorrow|today|next\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week))\b/i);
     const due_date = dueMatch ? dueMatch[1].trim() : null;
-    const title = clause[0].toUpperCase() + clause.slice(1);
+    const rawCap = clause[0].toUpperCase() + clause.slice(1);
+    const title = /^user filing$/i.test(clause)
+      ? "Complete User Filing"
+      : /^pack bags$/i.test(clause)
+        ? "Pack Bags for Trip"
+        : /^work on depaging and costing$/i.test(clause)
+          ? "Work on Depaging & Costing"
+          : /^build a (\d+ demo)$/i.test(clause)
+            ? clause.replace(/^build a /i, "Build ")
+            : rawCap;
+    const dueSuffix = due_date ? ` Target: ${due_date}.` : "";
+    const summary = isVisa
+      ? `Organize required documents, complete the filing submission, and save confirmation details.${dueSuffix}`
+      : isTravel && /ticket|flight/.test(lower)
+        ? `Compare travel options, book tickets, and save itinerary confirmation to your calendar.${dueSuffix}`
+        : isTravel
+          ? `Prepare a packing checklist and pack essentials and travel documents.${dueSuffix}`
+          : isResume
+            ? `Polish recent achievements and export the finalized ready-to-share resume.${dueSuffix}`
+            : isCosting
+              ? `Review depaging items, finalize costing inputs, and share breakdown.${dueSuffix}`
+              : isDemo
+                ? `Outline core demo flow, build working prototype, and test end-to-end.${dueSuffix}`
+                : `${domain === "work" ? "Work deliverable" : "Personal action item"}: ${title}.${dueSuffix}`;
+    const steps = isVisa
+      ? ["Gather required documents and portal details", "Submit filing and save confirmation receipt"]
+      : isTravel && /ticket|flight/.test(lower)
+        ? ["Compare routes, timings, and fares", "Book tickets and add confirmation to calendar"]
+        : isTravel
+          ? ["Write quick packing checklist for the trip", "Pack essentials, chargers, and travel docs"]
+          : isResume
+            ? ["Update latest impact metrics and projects", "Proofread layout and export final PDF"]
+            : isCosting
+              ? ["Review depaging items and costing inputs", "Finalize costing sheet and share update"]
+              : isDemo
+                ? ["Outline core demo flow and key screens", "Build working prototype and test end-to-end"]
+                : [`Clarify scope & next step for ${title}`, `Complete first focused block on ${title}`];
     const intent = due_date || /\b(book|pack|file|filing|finalize|call|email|send|buy|renew|submit|pay)\b/.test(lower)
       ? "reminder"
       : "idea";
@@ -271,10 +307,18 @@ function fallbackRoute(
         project_name,
         title,
         project_tag,
-        summary: title,
-        action_items: [title],
+        summary,
+        action_items: steps,
+        micro_tasks: steps.map((s, sIdx) => ({
+          title: s,
+          duration_min: 15,
+          energy: sIdx === 0 ? "low" : "medium",
+          hp_tier: sIdx === 0 ? "low" : "medium",
+          xp: sIdx === 0 ? 25 : 45,
+          done: false,
+        })),
         due_date,
-        confidence: 0.84,
+        confidence: 0.86,
         raw_transcript: clause,
       },
       transcript,

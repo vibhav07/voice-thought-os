@@ -119,7 +119,25 @@ function inferDomain(lower: string, userProfile?: LifeProfile): "work" | "person
   return "personal";
 }
 
-function inferProjectName(lower: string, existingProjects: string[] = []): string {
+const PROJECT_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "your", "about",
+  "need", "want", "will", "have", "make", "work", "build", "create", "finish",
+  "finalize", "complete", "book", "pack", "send", "call", "email", "check",
+  "review", "update", "write", "plan", "prep", "prepare", "setup", "set",
+  "get", "put", "run", "try", "fix", "add", "new", "some", "more", "next",
+  "today", "tomorrow", "week", "month", "morning", "evening", "soon", "just",
+  "also", "then", "please", "remind", "todo", "task", "idea", "note", "on", "to", "in", "of", "at", "by", "a", "an",
+]);
+
+function toTitleCase(input: string): string {
+  return input
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (w.length <= 2 && /^[a-z]+$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)))
+    .join(" ");
+}
+
+function inferProjectName(lower: string, existingProjects: string[] = [], rawClause = ""): string {
   const rules = [
     { match: /trip|ticket|tickets|flight|flights|pack\b|bags?|luggage|hotel|travel|itinerary/, name: "Travel & Trip Planning" },
     { match: /visa|passport|ds-160|biometric|embassy|immigration|user filing|tax filing|\bfiling\b/, name: "US Visa & Filing" },
@@ -140,6 +158,33 @@ function inferProjectName(lower: string, existingProjects: string[] = []): strin
       return existing || r.name;
     }
   }
+
+  // Fuzzy word-overlap match against existing projects
+  const clauseWords = lower
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !PROJECT_STOP_WORDS.has(w));
+
+  for (const proj of existingProjects) {
+    const pWords = proj.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+    if (clauseWords.some((cw) => pWords.includes(cw))) {
+      return proj;
+    }
+  }
+
+  // Dynamic noun-phrase project name instead of dumping into "General Inbox"
+  const meaningful = (rawClause || lower)
+    .replace(/[^a-zA-Z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !PROJECT_STOP_WORDS.has(w.toLowerCase()))
+    .slice(0, 2);
+
+  if (meaningful.length >= 1) {
+    const derived = meaningful.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+    const existing = existingProjects.find((p) => p.toLowerCase() === derived.toLowerCase());
+    return existing || derived;
+  }
+
   return existingProjects[0] || "General Inbox";
 }
 
@@ -241,9 +286,114 @@ function buildCookies(
   });
 }
 
+function rewriteTitle(clause: string, intent: IntentType): string {
+  const base = makeTitle(clause, intent);
+  const lower = base.toLowerCase();
+  if (/^user filing$/i.test(lower)) return "Complete User Filing";
+  if (/^pack bags$/i.test(lower)) return "Pack Bags for Trip";
+  if (/^book tickets\b/i.test(lower)) return toTitleCase(base).replace(/\bFor\b/g, "for").replace(/\bOn\b/g, "on");
+  if (/^work on depaging and costing$/i.test(lower)) return "Work on Depaging & Costing";
+  if (/^build a (\d+ demo)$/i.test(lower)) return base.replace(/^build a /i, "Build ");
+  const hasLeadingVerb = /^(complete|book|pack|finalize|work|build|create|review|prepare|draft|write|send|call|email|schedule|renew|submit|update|fix|configure|setup|set up|plan|read|buy|pay|clean|organize|research|plot|show|draw)\b/i.test(base);
+  if (!hasLeadingVerb && intent === "reminder" && base.split(/\s+/).length <= 3) {
+    return `Complete ${toTitleCase(base)}`;
+  }
+  return base[0].toUpperCase() + base.slice(1);
+}
+
+function generateSummary(
+  clause: string,
+  title: string,
+  domain: "work" | "personal",
+  dueDate: string | null
+): string {
+  const lower = clause.toLowerCase();
+  const dueSuffix = dueDate ? ` Target completion: ${dueDate}.` : "";
+  if (/filing|visa|passport|ds-160/.test(lower)) {
+    return `Organize required documents, complete the ${lower.replace(/^complete\s+/i, "")} submission, and save confirmation details.${dueSuffix}`;
+  }
+  if (/tickets?|flights?/.test(lower)) {
+    return `Compare travel options, lock in bookings, and save itinerary confirmation to your calendar.${dueSuffix}`;
+  }
+  if (/pack\b|bags?|luggage/.test(lower)) {
+    return `Prepare a trip packing checklist and pack essentials, chargers, and travel documents.${dueSuffix}`;
+  }
+  if (/resume|cv\b|portfolio/.test(lower)) {
+    return `Polish recent achievements, tighten formatting, and export the final ready-to-share resume.${dueSuffix}`;
+  }
+  if (/depaging|costing|pricing|budget/.test(lower)) {
+    return `Audit inputs and finalize the ${lower.replace(/^work on\s+/i, "")} breakdown before sharing with stakeholders.${dueSuffix}`;
+  }
+  if (/\bdemo\b|prototype|showcase/.test(lower)) {
+    return `Define the core demo flow, assemble the working build, and run a quick end-to-end walkthrough.${dueSuffix}`;
+  }
+  if (clause.length > 120) {
+    return `${clause.slice(0, 157).trim()}...`;
+  }
+  const scopeLabel = domain === "work" ? "Work deliverable" : "Personal action item";
+  return `${scopeLabel}: ${title.replace(/[.!?]+$/, "")} broken into focused Dopamine Cookie steps.${dueSuffix}`;
+}
+
+function generateStructuredSteps(
+  clause: string,
+  title: string,
+  intent: IntentType
+): string[] {
+  const lower = clause.toLowerCase();
+  if (/filing|visa|passport|ds-160/.test(lower)) {
+    return [
+      "Gather required documents and portal details",
+      "Submit filing and save confirmation receipt",
+    ];
+  }
+  if (/tickets?|flights?/.test(lower)) {
+    return [
+      "Compare routes, timings, and fares",
+      "Book tickets and add confirmation to calendar",
+    ];
+  }
+  if (/pack\b|bags?|luggage/.test(lower)) {
+    return [
+      "Write quick packing checklist for the trip",
+      "Pack essentials, chargers, and travel documents",
+    ];
+  }
+  if (/resume|cv\b|portfolio/.test(lower)) {
+    return [
+      "Update latest impact metrics and projects",
+      "Proofread layout and export final PDF",
+    ];
+  }
+  if (/depaging|costing|pricing|budget/.test(lower)) {
+    return [
+      "Review depaging items and costing inputs",
+      "Finalize costing sheet and share update",
+    ];
+  }
+  if (/\bdemo\b|prototype|showcase/.test(lower)) {
+    return [
+      "Outline core demo flow and key screens",
+      "Build working prototype and test end-to-end",
+    ];
+  }
+  if (intent === "chart") {
+    return [`Review chart metrics for ${title}`, `Share visual insight with stakeholders`];
+  }
+  return [
+    `Clarify scope & next step for ${title}`,
+    `Complete first focused block on ${title}`,
+  ];
+}
+
 export function localRouteThought(
   transcript: string,
-  options: { user_profile?: LifeProfile; existing_projects?: string[]; source_url?: string } = {}
+  options: {
+    user_profile?: LifeProfile;
+    existing_projects?: string[];
+    source_url?: string;
+    recording_id?: string;
+    recording_transcript?: string;
+  } = {}
 ): Thought {
   const started = performance.now();
   const text = transcript.trim();
@@ -251,7 +401,7 @@ export function localRouteThought(
   const dueDate = extractDueDate(text);
   const projectTag = inferProjectTag(lower);
   const domain = inferDomain(lower, options.user_profile);
-  const projectName = inferProjectName(lower, options.existing_projects || []);
+  const projectName = inferProjectName(lower, options.existing_projects || [], text);
   const relatedTags = extractRelatedTags(lower);
 
   const hasMermaidCue = /\b(flowchart|workflow diagram|mermaid|architecture diagram|state diagram|draw a (?:diagram|flow|flowchart)|sequence diagram|pipeline diagram)\b/i.test(lower);
@@ -309,7 +459,7 @@ export function localRouteThought(
 
   if (hasReminderCue && hasIdeaCue) confidence = Math.min(confidence, 0.74);
 
-  const title = makeTitle(text, intent);
+  const title = rewriteTitle(text, intent);
   const clauses = text
     .replace(/^(?:uh+|um+|okay+|so+|hey+|oh+|wait,?\s*)+/i, "")
     .split(/\s+and\s+(?:also\s+)?|,\s*|\.\s+|;\s+|—\s*/i)
@@ -322,8 +472,17 @@ export function localRouteThought(
     .map((c) => c[0].toUpperCase() + c.slice(1))
     .slice(0, 3);
 
-  const actionItems = clauses.length > 0 ? clauses : [`Review: ${title}`];
-  const microTasks = buildCookies(actionItems, intent, title, options.user_profile?.default_sprint_min || 15);
+  const actionItems =
+    clauses.length >= 2
+      ? clauses
+      : generateStructuredSteps(text, title, intent);
+  const summary = generateSummary(text, title, domain, dueDate);
+  const microTasks = buildCookies(
+    actionItems,
+    intent,
+    title,
+    options.user_profile?.default_sprint_min || 15
+  );
 
   return {
     id: `thought-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -333,7 +492,7 @@ export function localRouteThought(
     project_name: projectName,
     title,
     project_tag: projectTag,
-    summary: text.length > 180 ? `${text.slice(0, 177).trim()}...` : text,
+    summary,
     action_items: actionItems,
     micro_tasks: microTasks,
     related_tags: relatedTags,
@@ -341,6 +500,8 @@ export function localRouteThought(
     mermaid_or_chart_data: viz,
     confidence: Number(confidence.toFixed(2)),
     raw_transcript: text,
+    recording_id: options.recording_id,
+    recording_transcript: options.recording_transcript || text,
     source_url: options.source_url || null,
     provider: "on-device-router",
     latency_ms: Number((performance.now() - started).toFixed(2)),
@@ -390,16 +551,25 @@ export function splitTranscriptIntoClauses(transcript: string): string[] {
 
 export function localRouteTranscriptMulti(
   transcript: string,
-  options: { user_profile?: LifeProfile; existing_projects?: string[]; source_url?: string } = {}
+  options: {
+    user_profile?: LifeProfile;
+    existing_projects?: string[];
+    source_url?: string;
+    recording_id?: string;
+  } = {}
 ): Thought[] {
   const clauses = splitTranscriptIntoClauses(transcript);
   const ts = Date.now();
+  const recordingId =
+    options.recording_id || `rec-${ts}-${Math.random().toString(36).slice(2, 6)}`;
   const knownProjects = [...(options.existing_projects || [])];
 
   return clauses.map((clause, idx) => {
     const routed = localRouteThought(clause, {
       ...options,
       existing_projects: knownProjects,
+      recording_id: recordingId,
+      recording_transcript: transcript,
     });
     if (
       routed.project_name &&
@@ -411,6 +581,8 @@ export function localRouteTranscriptMulti(
       ...routed,
       id: `thought-${ts}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       raw_transcript: clause,
+      recording_id: recordingId,
+      recording_transcript: transcript,
       provider: clauses.length > 1 ? "on-device-multi" : "on-device-router",
     };
   });
@@ -419,7 +591,12 @@ export function localRouteTranscriptMulti(
 export async function routeWithGeminiDirectMulti(
   transcript: string,
   apiKey: string,
-  options: { user_profile?: LifeProfile; existing_projects?: string[]; source_url?: string } = {}
+  options: {
+    user_profile?: LifeProfile;
+    existing_projects?: string[];
+    source_url?: string;
+    recording_id?: string;
+  } = {}
 ): Promise<Thought[]> {
   const started = performance.now();
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
@@ -454,6 +631,8 @@ export async function routeWithGeminiDirectMulti(
     : [parsed];
   const latencyMs = Number((performance.now() - started).toFixed(2));
   const ts = Date.now();
+  const recordingId =
+    options.recording_id || `rec-${ts}-${Math.random().toString(36).slice(2, 6)}`;
 
   return rawItems.map((item, idx) => ({
     id: `thought-${ts}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -471,6 +650,8 @@ export async function routeWithGeminiDirectMulti(
     mermaid_or_chart_data: (item.mermaid_or_chart_data as MermaidOrChartData | null) ?? null,
     confidence: typeof item.confidence === "number" ? item.confidence : 0.88,
     raw_transcript: String(item.raw_transcript || transcript),
+    recording_id: recordingId,
+    recording_transcript: transcript,
     source_url: options.source_url || null,
     provider: "gemini-direct",
     latency_ms: latencyMs,

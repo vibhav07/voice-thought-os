@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, Play, X, ZoomIn, ZoomOut, Link2 } from "lucide-react";
+import { Calendar, Play, X, ZoomIn, ZoomOut, Link2, Mic } from "lucide-react";
 import type { IntentType, Thought } from "../types";
 
 interface ThoughtGraphProps {
@@ -46,6 +46,14 @@ interface TagBridge {
   tag: string;
 }
 
+interface RecordingNode {
+  id: string;
+  transcript: string;
+  thoughtIds: string[];
+  x: number;
+  y: number;
+}
+
 function shorten(text: string, max = 24): string {
   return text.length > max ? `${text.slice(0, max - 1).trim()}…` : text;
 }
@@ -65,6 +73,7 @@ export function ThoughtGraph({
 }: ThoughtGraphProps) {
   const [domainFilter, setDomainFilter] = useState<"all" | "work" | "personal">("all");
   const [showBridges, setShowBridges] = useState(true);
+  const [showRecordings, setShowRecordings] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -76,7 +85,7 @@ export function ThoughtGraph({
     );
   }, [thoughts, domainFilter]);
 
-  const { clusters, thoughtNodes, bridges } = useMemo(() => {
+  const { clusters, thoughtNodes, bridges, recordingNodes } = useMemo(() => {
     const map = new Map<string, Thought[]>();
     for (const t of visibleThoughts) {
       const name = t.project_name || t.project_tag || "General Inbox";
@@ -89,17 +98,21 @@ export function ThoughtGraph({
     const cList: ProjectCluster[] = [];
     const tList: ThoughtNode[] = [];
 
+    // Reserve a crisp top strip for multi-item Raw Transcript origin nodes when shown
+    const topPad = showRecordings ? 72 : 0;
+    const availH = CANVAS_H - topPad;
+
     // Clean, collision-free structured grid layout for project clusters
     const cols = entries.length <= 2 ? entries.length : entries.length <= 4 ? 2 : 3;
     const rows = Math.max(1, Math.ceil(entries.length / Math.max(1, cols)));
     const cellW = CANVAS_W / Math.max(1, cols);
-    const cellH = CANVAS_H / rows;
+    const cellH = availH / rows;
 
     entries.forEach(([name, items], idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
       const px = cellW * col + cellW / 2;
-      const py = cellH * row + cellH / 2 - (items.length > 1 ? 18 : 10);
+      const py = topPad + cellH * row + cellH / 2 - (items.length > 1 ? 18 : 10);
 
       const workVotes = items.filter((i) => i.domain === "work").length;
       const domain: "work" | "personal" = workVotes >= items.length / 2 ? "work" : "personal";
@@ -168,8 +181,39 @@ export function ThoughtGraph({
       }
     }
 
-    return { clusters: cList, thoughtNodes: tList, bridges: bList.slice(0, 8) };
-  }, [visibleThoughts]);
+    // Build Raw Transcript origin nodes for multi-item splits (and any explicitly linked recording)
+    const recMap = new Map<string, { transcript: string; thoughtIds: string[] }>();
+    for (const tn of tList) {
+      const rid = tn.thought.recording_id;
+      if (!rid) continue;
+      const entry = recMap.get(rid) || {
+        transcript: tn.thought.recording_transcript || tn.thought.raw_transcript || tn.thought.title,
+        thoughtIds: [],
+      };
+      entry.thoughtIds.push(tn.id);
+      recMap.set(rid, entry);
+    }
+    const recEntries = Array.from(recMap.entries())
+      .filter(([, v]) => v.thoughtIds.length >= 2)
+      .slice(0, 5);
+    const rList: RecordingNode[] = recEntries.map(([rid, v], idx) => {
+      const step = CANVAS_W / (recEntries.length + 1);
+      return {
+        id: `recnode-${rid}`,
+        transcript: v.transcript,
+        thoughtIds: v.thoughtIds,
+        x: step * (idx + 1),
+        y: 38,
+      };
+    });
+
+    return {
+      clusters: cList,
+      thoughtNodes: tList,
+      bridges: bList.slice(0, 8),
+      recordingNodes: rList,
+    };
+  }, [visibleThoughts, showRecordings]);
 
   const activeId = hoveredId || selectedId;
 
@@ -185,11 +229,19 @@ export function ThoughtGraph({
       if (br.from.id === activeId) set.add(br.to.id);
       if (br.to.id === activeId) set.add(br.from.id);
     }
+    for (const rn of recordingNodes) {
+      if (rn.id === activeId) {
+        rn.thoughtIds.forEach((tid) => set.add(tid));
+      } else if (rn.thoughtIds.includes(activeId)) {
+        set.add(rn.id);
+      }
+    }
     return set;
-  }, [activeId, thoughtNodes, bridges]);
+  }, [activeId, thoughtNodes, bridges, recordingNodes]);
 
   const selectedCluster = clusters.find((c) => c.id === selectedId) || null;
   const selectedThought = thoughtNodes.find((t) => t.id === selectedId) || null;
+  const selectedRecording = recordingNodes.find((r) => r.id === selectedId) || null;
 
   return (
     <motion.section
@@ -240,6 +292,20 @@ export function ThoughtGraph({
           >
             <Link2 className="h-3.5 w-3.5" />
             Connections ({bridges.length})
+          </button>
+
+          <button
+            type="button"
+            data-testid="graph-toggle-raw"
+            onClick={() => setShowRecordings((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+              showRecordings
+                ? "bg-apple-blue text-white"
+                : "bg-subtle text-ink-secondary hover:text-ink-primary"
+            }`}
+          >
+            <Mic className="h-3.5 w-3.5" />
+            Raw ({recordingNodes.length})
           </button>
         </div>
 
@@ -306,6 +372,27 @@ export function ThoughtGraph({
                   );
                 })}
 
+              {/* Raw Transcript → Split Thought dashed origin links */}
+              {showRecordings &&
+                recordingNodes.map((rn) =>
+                  rn.thoughtIds.map((tid) => {
+                    const target = thoughtNodes.find((t) => t.id === tid);
+                    if (!target) return null;
+                    const hi = !activeId || connected.has(rn.id) || connected.has(tid);
+                    return (
+                      <path
+                        key={`rec-edge-${rn.id}-${tid}`}
+                        d={curvePath(rn.x, rn.y + 16, target.x, target.y - 12, 0.14)}
+                        fill="none"
+                        stroke="#8E8E93"
+                        strokeWidth={activeId && hi ? 1.8 : 1.2}
+                        strokeDasharray="4 4"
+                        opacity={activeId ? (hi ? 0.72 : 0.08) : 0.42}
+                      />
+                    );
+                  })
+                )}
+
               {/* Project → Thought connectors */}
               {thoughtNodes.map((tn) => {
                 const parent = clusters.find((c) => c.id === tn.projectId);
@@ -324,6 +411,40 @@ export function ThoughtGraph({
                 );
               })}
             </svg>
+
+            {/* Raw Transcript Origin Nodes */}
+            {showRecordings &&
+              recordingNodes.map((rn) => {
+                const isActive = selectedId === rn.id || hoveredId === rn.id;
+                const dimmed = activeId && !connected.has(rn.id);
+                return (
+                  <button
+                    key={rn.id}
+                    type="button"
+                    data-testid="graph-raw-node"
+                    onMouseEnter={() => setHoveredId(rn.id)}
+                    onMouseLeave={() => setHoveredId(null)}
+                    onClick={() => setSelectedId(isActive ? null : rn.id)}
+                    style={{
+                      left: `${(rn.x / CANVAS_W) * 100}%`,
+                      top: `${(rn.y / CANVAS_H) * 100}%`,
+                      transform: "translate(-50%, -50%)",
+                      opacity: dimmed ? 0.25 : 1,
+                    }}
+                    className={`absolute z-10 inline-flex max-w-[210px] items-center gap-1.5 rounded-full border bg-white/95 px-3 py-1.5 text-left text-[11px] font-medium text-ink-primary shadow-sm backdrop-blur transition ${
+                      isActive
+                        ? "border-apple-blue ring-2 ring-apple-blue/20"
+                        : "border-black/[0.08] hover:border-black/20"
+                    }`}
+                  >
+                    <Mic className="h-3 w-3 shrink-0 text-apple-blue" />
+                    <span className="truncate">{shorten(rn.transcript, 22)}</span>
+                    <span className="shrink-0 rounded-full bg-subtle px-1.5 py-0.5 text-[9px] font-semibold text-ink-tertiary">
+                      {rn.thoughtIds.length}
+                    </span>
+                  </button>
+                );
+              })}
 
             {/* Project Hub Pill Cards */}
             {clusters.map((cluster) => {
@@ -492,6 +613,16 @@ export function ThoughtGraph({
                         {selectedThought.thought.title}
                       </h3>
                     </>
+                  ) : selectedRecording ? (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-apple-blue">
+                        <Mic className="h-3 w-3" />
+                        Raw Transcript · {selectedRecording.thoughtIds.length} split ideas
+                      </span>
+                      <h3 className="mt-1 text-xs font-medium leading-relaxed text-ink-primary">
+                        “{shorten(selectedRecording.transcript, 140)}”
+                      </h3>
+                    </>
                   ) : selectedCluster ? (
                     <>
                       <span
@@ -530,6 +661,19 @@ export function ThoughtGraph({
                   <p className="text-xs leading-relaxed text-ink-secondary">
                     {selectedThought.thought.summary}
                   </p>
+                  {selectedThought.thought.recording_transcript &&
+                    selectedThought.thought.recording_transcript.toLowerCase() !==
+                      selectedThought.thought.title.toLowerCase() && (
+                      <div className="rounded-xl bg-subtle/80 px-3 py-2 text-[11px] text-ink-secondary">
+                        <span className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-ink-tertiary">
+                          <Mic className="h-2.5 w-2.5 text-apple-blue" />
+                          From raw transcript
+                        </span>
+                        <span className="line-clamp-2">
+                          “{selectedThought.thought.recording_transcript}”
+                        </span>
+                      </div>
+                    )}
                   {selectedThought.thought.related_tags?.length ? (
                     <div className="flex flex-wrap gap-1.5">
                       {selectedThought.thought.related_tags.map((tag) => (

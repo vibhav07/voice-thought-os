@@ -29,13 +29,20 @@ console.table(
     title: t.title,
     domain: t.domain,
     project: t.project_name,
-    intent: t.intent,
     due_date: t.due_date,
-    provider: t.provider,
+    steps: t.micro_tasks?.length || 0,
+    rec_id: Boolean(t.recording_id),
   }))
 );
 
 assert.equal(thoughts.length, 6, `Expected 6 thoughts, got ${thoughts.length}`);
+const sharedRecId = thoughts[0].recording_id;
+assert.ok(sharedRecId, "Expected recording_id to be stamped");
+assert.ok(
+  thoughts.every((t) => t.recording_id === sharedRecId && t.recording_transcript === dump),
+  "All split thoughts must share recording_id and recording_transcript"
+);
+
 const ticketThought = thoughts.find((t) => /ticket/i.test(t.title));
 const packThought = thoughts.find((t) => /pack/i.test(t.title));
 const resumeThought = thoughts.find((t) => /resume/i.test(t.title));
@@ -47,8 +54,10 @@ assert.ok(ticketThought, "Missing ticket thought");
 assert.equal(ticketThought.due_date, "24th", `Expected due_date '24th', got ${ticketThought.due_date}`);
 assert.equal(ticketThought.domain, "personal");
 assert.equal(ticketThought.project_name, "Travel & Trip Planning");
+assert.ok((ticketThought.micro_tasks?.length || 0) >= 2, "Expected >=2 concrete steps for ticket thought");
 
 assert.ok(packThought, "Missing pack bags thought");
+assert.equal(packThought.title, "Pack Bags for Trip");
 assert.equal(packThought.domain, "personal");
 assert.equal(packThought.project_name, "Travel & Trip Planning");
 
@@ -64,18 +73,27 @@ assert.ok(demoThought, "Missing 46 demo thought");
 assert.equal(demoThought.domain, "work");
 
 assert.ok(filingThought, "Missing user filing thought");
+assert.equal(filingThought.title, "Complete User Filing", `Expected rewritten title, got ${filingThought.title}`);
+assert.notEqual(filingThought.summary.toLowerCase(), "user filing", "Summary must be rewritten, not raw slice");
+assert.ok((filingThought.micro_tasks?.length || 0) >= 2, "Expected >=2 concrete steps for filing thought");
 assert.equal(filingThought.project_name, "US Visa & Filing");
 
-console.log("2. Testing chart prompt is NOT falsely split...");
+console.log("2. Testing dynamic project naming (no 'General Inbox' dump)...");
+const unknown = localRouteTranscriptMulti("configure kubernetes ingress controller", { existing_projects: [] });
+assert.equal(unknown.length, 1);
+assert.notEqual(unknown[0].project_name, "General Inbox", "Expected dynamic project name");
+console.log("   Dynamic project name:", unknown[0].project_name);
+
+console.log("3. Testing chart prompt is NOT falsely split...");
 const chartPrompt = "Plot a bar chart of Q1 10, Q2 20, Q3 30";
 const chartThoughts = localRouteTranscriptMulti(chartPrompt);
 assert.equal(chartThoughts.length, 1, `Expected 1 chart thought, got ${chartThoughts.length}`);
 assert.equal(chartThoughts[0].intent, "chart");
 
-console.log("3. Testing single simple thought...");
+console.log("4. Testing single simple thought...");
 const single = localRouteTranscriptMulti("Remind me to email Sarah tomorrow morning");
 assert.equal(single.length, 1);
 assert.equal(single[0].intent, "reminder");
 assert.equal(single[0].due_date, "tomorrow morning");
 
-console.log("\nALL MULTI-THOUGHT SPLITTER TESTS PASSED!");
+console.log("\nALL MULTI-THOUGHT & GENERATIVE TESTS PASSED!");

@@ -202,7 +202,7 @@ export function PreferencesModal({
                         [
                           { id: "auto", label: "Auto (Best)", sub: "Cloud → Local → Instant", icon: Sparkles },
                           { id: "supabase-edge", label: "Supabase Edge", sub: "Groq / Gemini cloud", icon: Cloud },
-                          { id: "edge-local", label: "Local AI", sub: "SmolLM2-360M on device", icon: Cpu },
+                          { id: "edge-local", label: "Local AI", sub: "Qwen2.5-0.5B on device", icon: Cpu },
                           { id: "instant", label: "Instant", sub: "<2ms offline splitter", icon: Zap },
                         ] as const
                       ).map((opt) => {
@@ -243,7 +243,7 @@ export function PreferencesModal({
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-[11px] font-semibold text-ink-primary">
-                            SmolLM2-360M Edge Model (100% Offline)
+                            Qwen2.5-0.5B Edge Model (100% Offline)
                           </p>
                           <p className="truncate text-[10px] text-ink-tertiary">
                             {edgeState.message}
