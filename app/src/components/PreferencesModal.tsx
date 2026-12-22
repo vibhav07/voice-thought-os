@@ -201,7 +201,7 @@ export function PreferencesModal({
                       {(
                         [
                           { id: "auto", label: "Auto (Best)", sub: "Cloud → Local → Instant", icon: Sparkles },
-                          { id: "supabase-edge", label: "Supabase Edge", sub: "Gemini 2.5 Flash-Lite (Vault)", icon: Cloud },
+                          { id: "supabase-edge", label: "Supabase Edge", sub: "Gemini Flash-Lite (Vault)", icon: Cloud },
                           { id: "edge-local", label: "Local AI", sub: "Qwen2.5-0.5B on device", icon: Cpu },
                           { id: "instant", label: "Instant", sub: "<2ms offline splitter", icon: Zap },
                         ] as const

@@ -1,7 +1,7 @@
 // Supabase Edge Function: route-thought
 // Splits a single messy spoken transcript into 1..N structured ThoughtOS items.
 // Provider priority:
-//   1. GEMINI_API_KEY (gemini-2.5-flash-lite, default primary)
+//   1. GEMINI_API_KEY / "Gemini API Key" (gemini-flash-lite-latest, default primary)
 //   2. GROQ_API_KEY (openai/gpt-oss-20b, fallback)
 //   3. Embedded deterministic generative fallback (zero-key safe)
 
@@ -335,6 +335,7 @@ function fallbackRoute(
 async function callGroq(prompt: string, apiKey: string): Promise<RawThoughtItem[]> {
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
+    signal: AbortSignal.timeout(6000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
@@ -342,7 +343,8 @@ async function callGroq(prompt: string, apiKey: string): Promise<RawThoughtItem[
     body: JSON.stringify({
       model: "openai/gpt-oss-20b",
       temperature: 0.1,
-      response_format: { type: "json_object" },
+      max_tokens: 4096,
+      reasoning_effort: "low",
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: prompt },
@@ -358,11 +360,12 @@ async function callGroq(prompt: string, apiKey: string): Promise<RawThoughtItem[
 }
 
 async function callGemini(prompt: string, apiKey: string): Promise<RawThoughtItem[]> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${encodeURIComponent(
     apiKey
   )}`;
   const res = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(5500),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       contents: [{ parts: [{ text: `${SYSTEM_PROMPT}\n\n${prompt}` }] }],
@@ -416,8 +419,8 @@ Deno.serve(async (req: Request) => {
     ].filter(Boolean);
     const userPrompt = promptParts.join("\n\n");
 
-    const geminiKey = Deno.env.get("GEMINI_API_KEY");
-    const groqKey = Deno.env.get("GROQ_API_KEY");
+    const geminiKey = Deno.env.get("GEMINI_API_KEY") || Deno.env.get("Gemini API Key");
+    const groqKey = Deno.env.get("GROQ_API_KEY") || Deno.env.get("Groq API Key");
 
     // Default primary provider: vaulted Gemini 2.5 Flash-Lite
     if (geminiKey) {
