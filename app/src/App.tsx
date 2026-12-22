@@ -33,7 +33,7 @@ import {
   fetchDemoSamples,
   fetchHealth,
   pushToGoogleWorkspace,
-  routeTranscript,
+  routeTranscriptMulti,
 } from "./lib/api";
 import {
   getActiveSession,
@@ -97,7 +97,7 @@ export default function App() {
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [isRouting, setIsRouting] = useState(false);
-  const [toast, setToast] = useState<{ msg: string; undoId?: string } | null>(null);
+  const [toast, setToast] = useState<{ msg: string; undoIds?: string[] } | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefsTab, setPrefsTab] = useState<"schedule" | "life">("schedule");
   const [driveOpen, setDriveOpen] = useState(false);
@@ -110,11 +110,11 @@ export default function App() {
     [session?.userId]
   );
 
-  const showToast = (msg: string, undoId?: string) => {
-    setToast({ msg, undoId });
+  const showToast = (msg: string, undoIds?: string[]) => {
+    setToast({ msg, undoIds });
     window.setTimeout(() => {
       setToast((curr) => (curr?.msg === msg ? null : curr));
-    }, undoId ? 5200 : 3200);
+    }, undoIds && undoIds.length > 0 ? 6000 : 3200);
   };
 
   useEffect(() => {
@@ -253,28 +253,65 @@ export default function App() {
     return next;
   };
 
-  const handleCapture = async (transcript: string): Promise<Thought | null> => {
-    if (!userDb) return null;
+  const handleCapture = async (transcript: string): Promise<Thought[]> => {
+    if (!userDb) return [];
     setIsRouting(true);
     try {
-      const routed = await routeTranscript(transcript, {
+      const routedList = await routeTranscriptMulti(transcript, {
         demoMode,
         user_profile: prefs.life_profile,
         existing_projects: existingProjects,
       });
-      const mergedInto = existingProjects.includes(routed.project_name || "");
-      await userDb.thoughts.put(routed);
-      if (session?.isCloud) void upsertCloudThought(session.userId, routed).catch(() => undefined);
-      setThoughts((prev) => [routed, ...prev]);
-      await bumpStats({ today_captures: 1, xp: 15, hp: 5 });
-      const domainLabel = routed.domain === "work" ? "Work" : "Personal";
-      showToast(
-        `${mergedInto ? "Merged into" : "Created"} ${domainLabel} · ${
-          routed.project_name || routed.project_tag
-        }`,
-        routed.id
-      );
-      return routed;
+      if (routedList.length === 0) return [];
+
+      await userDb.thoughts.bulkPut(routedList);
+      if (session?.isCloud) {
+        await Promise.all(
+          routedList.map((item) =>
+            upsertCloudThought(session.userId, item).catch(() => undefined)
+          )
+        );
+      }
+      setThoughts((prev) => [...routedList, ...prev]);
+
+      const count = routedList.length;
+      await bumpStats({
+        today_captures: count,
+        xp: Math.min(60, 15 * count),
+        hp: Math.min(20, 5 * count),
+      });
+
+      const undoIds = routedList.map((t) => t.id);
+      if (count > 1) {
+        const uniqueProjects = new Set(
+          routedList.map((t) => t.project_name || t.project_tag)
+        ).size;
+        const providerTag =
+          routedList[0].provider === "edge-smollm2"
+            ? " · Local AI"
+            : routedList[0].provider?.startsWith("supabase-edge")
+              ? " · Edge AI"
+              : routedList[0].provider === "gemini-direct"
+                ? " · Gemini"
+                : "";
+        showToast(
+          `Split into ${count} thoughts across ${uniqueProjects} project${
+            uniqueProjects === 1 ? "" : "s"
+          }${providerTag}`,
+          undoIds
+        );
+      } else {
+        const single = routedList[0];
+        const mergedInto = existingProjects.includes(single.project_name || "");
+        const domainLabel = single.domain === "work" ? "Work" : "Personal";
+        showToast(
+          `${mergedInto ? "Merged into" : "Created"} ${domainLabel} · ${
+            single.project_name || single.project_tag
+          }`,
+          undoIds
+        );
+      }
+      return routedList;
     } catch {
       const localFallback: Thought = {
         id: `local-${Date.now()}`,
@@ -307,8 +344,8 @@ export default function App() {
       await userDb.thoughts.put(localFallback);
       setThoughts((prev) => [localFallback, ...prev]);
       await bumpStats({ today_captures: 1, xp: 10, hp: 5 });
-      showToast("Saved offline", localFallback.id);
-      return localFallback;
+      showToast("Saved offline", [localFallback.id]);
+      return [localFallback];
     } finally {
       setIsRouting(false);
     }
@@ -338,12 +375,17 @@ export default function App() {
     setActiveTab("inbox");
   };
 
-  const handleUndo = async (id: string) => {
-    if (!userDb) return;
-    await userDb.thoughts.delete(id);
-    if (session?.isCloud) void deleteCloudThought(session.userId, id).catch(() => undefined);
-    setThoughts((prev) => prev.filter((t) => t.id !== id));
-    setToast({ msg: "Undone" });
+  const handleUndo = async (ids: string[]) => {
+    if (!userDb || ids.length === 0) return;
+    await userDb.thoughts.bulkDelete(ids);
+    if (session?.isCloud) {
+      await Promise.all(
+        ids.map((id) => deleteCloudThought(session.userId, id).catch(() => undefined))
+      );
+    }
+    const idSet = new Set(ids);
+    setThoughts((prev) => prev.filter((t) => !idSet.has(t.id)));
+    setToast({ msg: ids.length > 1 ? `Undid ${ids.length} thoughts` : "Undone" });
     window.setTimeout(() => setToast(null), 1800);
   };
 
@@ -853,13 +895,14 @@ export default function App() {
                 <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
               </span>
               <span className="max-w-[230px] truncate sm:max-w-none">{toast.msg}</span>
-              {toast.undoId && (
+              {toast.undoIds && toast.undoIds.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => void handleUndo(toast.undoId!)}
+                  data-testid="toast-undo-btn"
+                  onClick={() => void handleUndo(toast.undoIds!)}
                   className="ml-0.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/25 transition"
                 >
-                  Undo
+                  {toast.undoIds.length > 1 ? "Undo all" : "Undo"}
                 </button>
               )}
             </motion.div>

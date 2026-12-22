@@ -6,7 +6,7 @@ import type { Thought } from "../types";
 interface DriveModeProps {
   open: boolean;
   simulateTranscripts: string[];
-  onCapture: (transcript: string) => Promise<Thought | null>;
+  onCapture: (transcript: string) => Promise<Thought[]>;
   onClose: () => void;
 }
 
@@ -55,10 +55,17 @@ export function DriveMode({
     }
     setStatus("Organizing…");
     const saved = await onCapture(clean);
-    if (saved) {
-      const domainLabel = saved.domain === "work" ? "Work" : "Personal";
-      const sprintCount = saved.micro_tasks?.length || 0;
-      const msg = `Added to ${domainLabel}, ${saved.project_name || saved.project_tag}. ${sprintCount} dopamine cookie${sprintCount === 1 ? "" : "s"} ready.`;
+    if (saved.length > 1) {
+      const uniqueProjects = new Set(saved.map((t) => t.project_name || t.project_tag)).size;
+      const msg = `Split into ${saved.length} items across ${uniqueProjects} project${uniqueProjects === 1 ? "" : "s"}.`;
+      setLastReply(msg);
+      setStatus("Captured. Tap for another.");
+      speak(msg);
+    } else if (saved.length === 1) {
+      const first = saved[0];
+      const domainLabel = first.domain === "work" ? "Work" : "Personal";
+      const sprintCount = first.micro_tasks?.length || 0;
+      const msg = `Added to ${domainLabel}, ${first.project_name || first.project_tag}. ${sprintCount} dopamine cookie${sprintCount === 1 ? "" : "s"} ready.`;
       setLastReply(msg);
       setStatus("Captured. Tap for another.");
       speak(msg);

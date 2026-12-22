@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { GamificationStats, Thought, UserPreferences } from "../types";
+import type { GamificationStats, LifeProfile, Thought, UserPreferences } from "../types";
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || "";
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || "";
@@ -90,4 +90,32 @@ export async function upsertCloudStats(
     payload: stats,
     updated_at: new Date().toISOString(),
   });
+}
+
+export async function invokeSupabaseRouteEdge(
+  transcript: string,
+  options: {
+    user_profile?: LifeProfile;
+    existing_projects?: string[];
+  } = {}
+): Promise<Thought[] | null> {
+  if (!supabase) return null;
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 9000);
+    const { data, error } = await supabase.functions.invoke("route-thought", {
+      body: {
+        transcript,
+        user_profile: options.user_profile,
+        existing_projects: options.existing_projects || [],
+      },
+    });
+    window.clearTimeout(timer);
+    if (error || !data || !Array.isArray(data.thoughts) || data.thoughts.length === 0) {
+      return null;
+    }
+    return data.thoughts as Thought[];
+  } catch {
+    return null;
+  }
 }

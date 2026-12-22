@@ -9,37 +9,42 @@ import type {
 
 export const GEMINI_KEY_STORAGE = "thoughtos_gemini_api_key";
 
-const SYSTEM_PROMPT = `You are the ThoughtOS Intent Router. Convert a messy spoken transcript into STRICT JSON (no markdown fences, no commentary):
+const SYSTEM_PROMPT = `You are the ThoughtOS Multi-Thought Intent Router. Convert a messy spoken transcript into STRICT JSON (no markdown fences, no commentary). If the user mentions multiple unrelated items (e.g. "book tickets for trip on 24th, pack bags, finalize resume, work on depaging and costing"), split them into separate objects in "thoughts". Keep compound noun phrases (like "work on depaging and costing") as ONE item, and keep chart/workflow prompts with data points as ONE item:
 {
-  "intent": "idea" | "reminder" | "note" | "chart" | "spec",
-  "domain": "work" | "personal",
-  "project_name": "Clean Title Case Project Name (reuse an existing project if closely related)",
-  "title": "concise 3-9 word title",
-  "project_tag": "lowercase-kebab-tag",
-  "summary": "clear 1-2 sentence synthesis",
-  "action_items": ["concrete next step"],
-  "micro_tasks": [
+  "thoughts": [
     {
-      "id": "unique-short-id",
-      "title": "actionable 15 or 30 min Dopamine Cookie step",
-      "duration_min": 15 or 30,
-      "energy": "low" | "medium" | "high",
-      "hp_tier": "low" | "medium" | "high",
-      "xp": 25 | 45 | 90,
-      "done": false
+      "intent": "idea" | "reminder" | "note" | "chart" | "spec",
+      "domain": "work" | "personal",
+      "project_name": "Clean Title Case Project Name (reuse an existing project if closely related)",
+      "title": "concise 3-9 word title",
+      "project_tag": "lowercase-kebab-tag",
+      "summary": "clear 1-2 sentence synthesis",
+      "action_items": ["concrete next step"],
+      "micro_tasks": [
+        {
+          "id": "unique-short-id",
+          "title": "actionable 15 or 30 min Dopamine Cookie step",
+          "duration_min": 15 or 30,
+          "energy": "low" | "medium" | "high",
+          "hp_tier": "low" | "medium" | "high",
+          "xp": 25 | 45 | 90,
+          "done": false
+        }
+      ],
+      "related_tags": ["short-tag"],
+      "due_date": "extracted natural date string (e.g. '24th', 'tomorrow') or null",
+      "mermaid_or_chart_data": null | {
+        "type": "bar" | "line" | "pie" | "mermaid" | "table",
+        "title": "string",
+        "data": [{"label": "string", "value": number}],
+        "columns": ["string"],
+        "rows": [["string or number"]],
+        "mermaid": "valid mermaid flowchart syntax"
+      },
+      "confidence": 0.0 to 1.0,
+      "raw_transcript": "snippet for this item"
     }
-  ],
-  "related_tags": ["short-tag"],
-  "due_date": "extracted natural date string or null",
-  "mermaid_or_chart_data": null | {
-    "type": "bar" | "line" | "pie" | "mermaid" | "table",
-    "title": "string",
-    "data": [{"label": "string", "value": number}],
-    "columns": ["string"],
-    "rows": [["string or number"]],
-    "mermaid": "valid mermaid flowchart syntax"
-  },
-  "confidence": 0.0 to 1.0
+  ]
 }`;
 
 export function getSavedGeminiKey(): string {
@@ -66,10 +71,13 @@ function extractDueDate(text: string): string | null {
     /\b(today(?:\s+(?:evening|afternoon|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?)\b/i,
     /\b(next\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month)(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\b/i,
     /\b(this\s+(?:friday|monday|tuesday|wednesday|thursday|saturday|sunday|weekend|afternoon|evening))\b/i,
-    /\b(by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end\s+of\s+(?:day|week|month)|eod|eow|\d{1,2}\/\d{1,2}))\b/i,
+    /\b(by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end\s+of\s+(?:day|week|month)|eod|eow|\d{1,2}\/\d{1,2}|\d{1,2}(?:st|nd|rd|th)))\b/i,
     /\b(before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|noon|lunch|friday\s+eod))\b/i,
     /\b(in\s+\d+\s+(?:hours?|days?|weeks?))\b/i,
     /\b(end\s+of\s+(?:day|week|month|quarter))\b/i,
+    /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?)\b/i,
+    /\b(?:on\s+(?:the\s+)?)(\d{1,2}(?:st|nd|rd|th)(?:\s+of\s+[a-z]+)?)\b/i,
+    /\b(\d{1,2}(?:st|nd|rd|th))\b/i,
   ];
   for (const re of patterns) {
     const m = text.match(re);
@@ -79,7 +87,11 @@ function extractDueDate(text: string): string | null {
 }
 
 function inferProjectTag(lower: string): string {
-  if (/visa|passport|ds-160|biometric|embassy|immigration/.test(lower)) return "us-visa";
+  if (/trip|ticket|tickets|flight|flights|pack\b|bags?|luggage|hotel|travel|itinerary/.test(lower)) return "travel-trip";
+  if (/visa|passport|ds-160|biometric|embassy|immigration|user filing|tax filing|\bfiling\b/.test(lower)) return "us-visa";
+  if (/resume|cv\b|portfolio|interview|job\s+app|linkedin/.test(lower)) return "career-resume";
+  if (/costing|depaging|pricing|invoice|budget|billing/.test(lower)) return "costing-ops";
+  if (/\bdemo\b|prototype|pitch|showcase/.test(lower)) return "product-demos";
   if (/read|book|chapter|blog|article|paper|podcast|learn|course/.test(lower)) return "reading-list";
   if (/roadmap|q[1-4]|okr|strategy|sprint|launch/.test(lower)) return "q1-roadmap";
   if (/chrome|extension|manifest|popup|browser/.test(lower)) return "chrome-ext";
@@ -87,31 +99,35 @@ function inferProjectTag(lower: string): string {
   if (/eval|latency|benchmark|p95|p50|accuracy|token|cost/.test(lower)) return "perf-evals";
   if (/ollama|docker|deploy|domain|ssl|ci\/cd|github|server|infra/.test(lower)) return "infra-ops";
   if (/google|workspace|calendar|outlook|docs|tasks|oauth|apps script|webhook/.test(lower)) return "workspace-sync";
-  if (/funnel|growth|retention|users|pricing|revenue|mrr|marketing|linkedin/.test(lower)) return "growth-analytics";
-  if (/meeting|sync|standup|1:1|retro|client|interview/.test(lower)) return "team-notes";
+  if (/funnel|growth|retention|users|revenue|mrr|marketing/.test(lower)) return "growth-analytics";
+  if (/meeting|sync|standup|1:1|retro|client/.test(lower)) return "team-notes";
   if (/architecture|pipeline|diagram|workflow|schema|api/.test(lower)) return "architecture";
   return "general";
 }
 
 function inferDomain(lower: string, userProfile?: LifeProfile): "work" | "personal" {
-  const workCues = /\b(roadmap|q[1-4]|okr|sprint|meeting|sync|standup|1:1|client|team|outlook|manager|stakeholder|launch|funnel|revenue|mrr|api|spec|prd|architecture|latency|eval|deck|slides|budget|finance|work|office|portal|backend|frontend|repo|github|deploy|design)\b/i;
-  const personalCues = /\b(visa|passport|ds-160|personal|home|grocery|buy |gym|workout|health|doctor|family|mom|dad|trip|vacation|flight|read |book|chapter|hobby|guitar|basketball|domain|rent|bill|driving|commute|car)\b/i;
+  const workCues = /\b(roadmap|q[1-4]|okr|sprint|meeting|sync|standup|1:1|client|team|outlook|manager|stakeholder|launch|funnel|revenue|mrr|api|spec|prd|architecture|latency|eval|deck|slides|budget|finance|work|office|portal|backend|frontend|repo|github|deploy|design|resume|cv|portfolio|interview|costing|depaging|pricing|invoice|billing|demo|prototype|pitch|showcase)\b/i;
+  const personalCues = /\b(visa|passport|ds-160|filing|personal|home|grocery|buy |gym|workout|health|doctor|family|mom|dad|trip|vacation|flight|tickets?|pack\b|bags?|luggage|hotel|travel|read |book|chapter|hobby|guitar|basketball|domain|rent|bill|driving|commute|car)\b/i;
 
   if (userProfile?.personal_focus && lower.includes(userProfile.personal_focus.toLowerCase().split(" ")[0])) {
     return "personal";
   }
   const isWork = workCues.test(lower);
   const isPersonal = personalCues.test(lower);
-  if (isPersonal && !/\b(client|team|outlook|office|roadmap|sprint|launch)\b/i.test(lower)) return "personal";
+  if (isPersonal && !/\b(client|team|outlook|office|roadmap|sprint|launch|costing|depaging|demo|resume)\b/i.test(lower)) return "personal";
   if (isWork) return "work";
   return "personal";
 }
 
 function inferProjectName(lower: string, existingProjects: string[] = []): string {
   const rules = [
-    { match: /visa|passport|ds-160|biometric|embassy/, name: "US Visa Application" },
+    { match: /trip|ticket|tickets|flight|flights|pack\b|bags?|luggage|hotel|travel|itinerary/, name: "Travel & Trip Planning" },
+    { match: /visa|passport|ds-160|biometric|embassy|immigration|user filing|tax filing|\bfiling\b/, name: "US Visa & Filing" },
+    { match: /resume|cv\b|portfolio|interview|linkedin/, name: "Career & Resume" },
+    { match: /costing|depaging|pricing|invoice|budget|billing/, name: "Costing & Operations" },
+    { match: /\bdemo\b|prototype|pitch|showcase/, name: "Product Demos" },
     { match: /read|book|chapter|blog|article|paper|learn|course/, name: "Reading & Learning" },
-    { match: /roadmap|q[1-4]|okr|launch|funnel|growth|pricing|deck|slides|design/, name: "Q1 Product Roadmap" },
+    { match: /roadmap|q[1-4]|okr|launch|funnel|growth|deck|slides|design/, name: "Q1 Product Roadmap" },
     { match: /eval|latency|benchmark|architecture|pipeline|workflow|api|schema|diagram/, name: "Architecture & Evals" },
     { match: /idea|what if|digest|driving|commute|voice-thought-os|thoughtos|extension|chrome/, name: "ThoughtOS Product Ideas" },
     { match: /domain|ssl|ollama|renew|bill|gym|health|grocery|buy /, name: "Personal Ops & Admin" },
@@ -242,7 +258,7 @@ export function localRouteThought(
   const hasChartCue = /\b(bar chart|line chart|pie chart|plot|graph|chart|histogram|funnel|breakdown|table comparing|structured table|metrics table|create a table|make a table|visualize|comparison table)\b/i.test(lower);
   const hasSpecCue = /\b(project spec|technical spec|prd|specification|requirements|api contract|mvp scope|acceptance criteria|v1 spec|architecture spec)\b/i.test(lower);
   const hasNoteCue = /\b(meeting note|notes? from|sync with|standup|1:1|retro|debrief|call with|interview note|client call|summary of our|agreed on|action items from)\b/i.test(lower);
-  const hasReminderCue = /\b(remind me|don't forget|remember to|schedule|book a|calendar|todo|to-do|follow up with|ping|send .* by|submit .* by|renew|buy |pick up|deadline|due |gotta call|need to send|need to submit|need to reply|email .* tomorrow|call .* tomorrow|need to prepare|file for)\b/i.test(lower);
+  const hasReminderCue = /\b(remind me|don't forget|remember to|schedule|book\b|pack\b|finalize\b|filing\b|todo|to-do|follow up with|ping|send .* by|submit .* by|renew|buy |pick up|deadline|due |gotta call|need to send|need to submit|need to reply|email .* tomorrow|call .* tomorrow|need to prepare|file for|build a\b|work on\b)\b/i.test(lower);
   const hasIdeaCue = /\b(idea|what if|crazy thought|brainstorm|concept|would be cool|feature pitch|thought while|hypothesis|experiment|maybe we should build|how about)\b/i.test(lower);
 
   let intent: IntentType = "idea";
@@ -331,11 +347,80 @@ export function localRouteThought(
   };
 }
 
-export async function routeWithGeminiDirect(
+export function splitTranscriptIntoClauses(transcript: string): string[] {
+  const clean = transcript.trim();
+  if (!clean) return [];
+  const lower = clean.toLowerCase();
+
+  // Never split chart/table/mermaid prompts that contain comma-separated data points
+  const hasMermaidCue = /\b(flowchart|workflow diagram|mermaid|architecture diagram|state diagram|draw a (?:diagram|flow|flowchart)|sequence diagram|pipeline diagram)\b/i.test(lower);
+  const hasChartCue = /\b(bar chart|line chart|pie chart|plot|graph|chart|histogram|funnel|table comparing|structured table|metrics table|create a table|make a table|visualize|comparison table)\b/i.test(lower);
+  if (hasMermaidCue || hasChartCue) {
+    return [clean];
+  }
+
+  // Only split on "and <actionVerb>" so compound phrases like "work on depaging and costing" stay intact
+  const actionVerbSplit =
+    /\s+\band\b\s+(?=(?:build|book|pack|finalize|work|file|call|email|send|buy|schedule|prepare|review|write|fix|update|renew|submit|create|finish|pay|plan|read|check|clean|draft|prep|set up|setup|talk|meet|organize|research)\b)/i;
+
+  const normalized = clean
+    .replace(
+      /\s+(?:and\s+also|and\s+then|then\s+also|also\s+need\s+to|plus\s+i\s+need\s+to)\s+/gi,
+      "; "
+    )
+    .replace(/,\s+and\s+/gi, "; ");
+
+  const rawParts = normalized
+    .split(/(?:;|\n|\.(?=\s+|$)|,\s*)/)
+    .flatMap((part) => part.split(actionVerbSplit))
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^(?:and|also|then|plus|uh+|um+|okay+|so+|hey+|next)\s+/i, "")
+        .replace(/[.!?]+$/, "")
+        .trim()
+    )
+    .filter((part) => {
+      const words = part.split(/\s+/).filter(Boolean);
+      return part.length >= 5 && words.length >= 2;
+    });
+
+  return rawParts.length > 0 ? rawParts : [clean];
+}
+
+export function localRouteTranscriptMulti(
+  transcript: string,
+  options: { user_profile?: LifeProfile; existing_projects?: string[]; source_url?: string } = {}
+): Thought[] {
+  const clauses = splitTranscriptIntoClauses(transcript);
+  const ts = Date.now();
+  const knownProjects = [...(options.existing_projects || [])];
+
+  return clauses.map((clause, idx) => {
+    const routed = localRouteThought(clause, {
+      ...options,
+      existing_projects: knownProjects,
+    });
+    if (
+      routed.project_name &&
+      !knownProjects.some((p) => p.toLowerCase() === routed.project_name!.toLowerCase())
+    ) {
+      knownProjects.push(routed.project_name);
+    }
+    return {
+      ...routed,
+      id: `thought-${ts}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      raw_transcript: clause,
+      provider: clauses.length > 1 ? "on-device-multi" : "on-device-router",
+    };
+  });
+}
+
+export async function routeWithGeminiDirectMulti(
   transcript: string,
   apiKey: string,
   options: { user_profile?: LifeProfile; existing_projects?: string[]; source_url?: string } = {}
-): Promise<Thought> {
+): Promise<Thought[]> {
   const started = performance.now();
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
     apiKey
@@ -364,25 +449,39 @@ export async function routeWithGeminiDirect(
     .replace(/\s*```$/i, "")
     .trim();
   const parsed = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+  const rawItems: Record<string, unknown>[] = Array.isArray(parsed.thoughts)
+    ? parsed.thoughts
+    : [parsed];
+  const latencyMs = Number((performance.now() - started).toFixed(2));
+  const ts = Date.now();
 
-  return {
-    id: `thought-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  return rawItems.map((item, idx) => ({
+    id: `thought-${ts}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
     created_at: new Date().toISOString(),
-    intent: parsed.intent || "idea",
-    domain: parsed.domain === "work" ? "work" : "personal",
-    project_name: parsed.project_name || "General Inbox",
-    title: parsed.title || transcript.slice(0, 48),
-    project_tag: parsed.project_tag || "general",
-    summary: parsed.summary || transcript,
-    action_items: Array.isArray(parsed.action_items) ? parsed.action_items : [],
-    micro_tasks: Array.isArray(parsed.micro_tasks) ? parsed.micro_tasks : [],
-    related_tags: Array.isArray(parsed.related_tags) ? parsed.related_tags : [],
-    due_date: parsed.due_date ?? null,
-    mermaid_or_chart_data: parsed.mermaid_or_chart_data ?? null,
-    confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0.88,
-    raw_transcript: transcript,
+    intent: (item.intent as IntentType) || "idea",
+    domain: item.domain === "work" ? "work" : "personal",
+    project_name: String(item.project_name || "General Inbox"),
+    title: String(item.title || transcript.slice(0, 48)),
+    project_tag: String(item.project_tag || "general"),
+    summary: String(item.summary || item.raw_transcript || transcript),
+    action_items: Array.isArray(item.action_items) ? (item.action_items as string[]) : [],
+    micro_tasks: Array.isArray(item.micro_tasks) ? (item.micro_tasks as MicroTask[]) : [],
+    related_tags: Array.isArray(item.related_tags) ? (item.related_tags as string[]) : [],
+    due_date: (item.due_date as string | null) ?? null,
+    mermaid_or_chart_data: (item.mermaid_or_chart_data as MermaidOrChartData | null) ?? null,
+    confidence: typeof item.confidence === "number" ? item.confidence : 0.88,
+    raw_transcript: String(item.raw_transcript || transcript),
     source_url: options.source_url || null,
     provider: "gemini-direct",
-    latency_ms: Number((performance.now() - started).toFixed(2)),
-  };
+    latency_ms: latencyMs,
+  }));
+}
+
+export async function routeWithGeminiDirect(
+  transcript: string,
+  apiKey: string,
+  options: { user_profile?: LifeProfile; existing_projects?: string[]; source_url?: string } = {}
+): Promise<Thought> {
+  const results = await routeWithGeminiDirectMulti(transcript, apiKey, options);
+  return results[0];
 }
