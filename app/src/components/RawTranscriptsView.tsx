@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mic, RefreshCw, ArrowRight, Clock, Loader2, Download } from "lucide-react";
 import type { RawTranscript, Thought } from "../types";
+import { resolveCardIcon } from "../lib/cardIcons";
 
 interface RawTranscriptsViewProps {
   recordings: RawTranscript[];
@@ -153,20 +154,31 @@ export function RawTranscriptsView({
                   <ArrowRight className="h-3 w-3" />
                   {children.length} {children.length === 1 ? "idea" : "ideas"}
                 </span>
-                {children.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectThought(item)}
-                    className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition hover:opacity-80 ${
-                      item.domain === "work"
-                        ? "bg-apple-blue/[0.09] text-apple-blue"
-                        : "bg-apple-purple/[0.09] text-apple-purple"
-                    }`}
-                  >
-                    <span className="truncate">{item.title}</span>
-                  </button>
-                ))}
+                {children.map((item) => {
+                  const Icon = resolveCardIcon({
+                    title: item.title,
+                    projectName: item.project_name,
+                    projectTag: item.project_tag,
+                    intent: item.intent,
+                    domain: item.domain,
+                    chartType: item.mermaid_or_chart_data?.type,
+                  }).icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelectThought(item)}
+                      className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition hover:opacity-80 ${
+                        item.domain === "work"
+                          ? "bg-apple-blue/[0.09] text-apple-blue"
+                          : "bg-apple-purple/[0.09] text-apple-purple"
+                      }`}
+                    >
+                      <Icon className="h-3 w-3 shrink-0" strokeWidth={2.1} />
+                      <span className="truncate">{item.title}</span>
+                    </button>
+                  );
+                })}
               </div>
             </motion.article>
           );

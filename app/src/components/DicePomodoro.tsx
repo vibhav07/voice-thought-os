@@ -15,6 +15,7 @@ import {
 import type { EnergyLevel, GamificationStats, Thought, UserPreferences } from "../types";
 import { isWithinWorkHours } from "../lib/ics";
 import { getCookieMeta, is30mUnlocked, UNLOCK_30M_THRESHOLD } from "../lib/cookie";
+import { CardIcon } from "./CardIcon";
 
 interface DicePomodoroProps {
   thoughts: Thought[];
@@ -389,9 +390,19 @@ export function DicePomodoro({
                   {selected.hpLabel} · +{selected.xp} XP
                 </span>
               </div>
-              <h2 className="mt-2 text-xl font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
-                {selected.title}
-              </h2>
+              <div className="mt-2.5 flex items-center justify-center gap-2.5">
+                <CardIcon
+                  title={selected.title}
+                  projectName={selected.thought.project_name}
+                  projectTag={selected.thought.project_tag}
+                  intent={selected.thought.intent}
+                  domain={selected.thought.domain}
+                  size="sm"
+                />
+                <h2 className="text-left text-xl font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
+                  {selected.title}
+                </h2>
+              </div>
             </motion.div>
           ) : (
             <motion.div

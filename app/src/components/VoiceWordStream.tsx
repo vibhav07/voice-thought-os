@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Check, X } from "lucide-react";
 import type { IntentType } from "../types";
+import { CardIcon } from "./CardIcon";
 import {
   assignWordsToCards,
   type PreviewCard,
@@ -359,28 +360,39 @@ export function VoiceWordStream({
                             : "bg-white shadow-apple-sm"
                         }`}
                       >
-                        <div className="flex items-center gap-1.5">
-                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${accentDot}`} />
-                          <span
-                            className={`max-w-[140px] truncate text-[11px] font-semibold ${
-                              isDark ? "text-white" : "text-ink-primary"
-                            }`}
-                          >
-                            {card.projectName}
-                          </span>
-                          <span
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                              INTENT_DOT[card.intent] || INTENT_DOT.idea
-                            }`}
+                        <div className="flex items-center gap-2.5">
+                          <CardIcon
+                            title={card.title}
+                            projectName={card.projectName}
+                            intent={card.intent}
+                            domain={card.domain}
+                            size="xs"
+                            theme={theme}
                           />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`max-w-[140px] truncate text-[11px] font-semibold ${
+                                  isDark ? "text-white" : "text-ink-primary"
+                                }`}
+                              >
+                                {card.projectName}
+                              </span>
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  INTENT_DOT[card.intent] || INTENT_DOT.idea
+                                }`}
+                              />
+                            </div>
+                            <p
+                              className={`mt-0.5 max-w-[180px] truncate text-[12px] ${
+                                isDark ? "text-white/65" : "text-ink-secondary"
+                              }`}
+                            >
+                              {card.title}
+                            </p>
+                          </div>
                         </div>
-                        <p
-                          className={`mt-0.5 max-w-[190px] truncate text-[12px] ${
-                            isDark ? "text-white/65" : "text-ink-secondary"
-                          }`}
-                        >
-                          {card.title}
-                        </p>
 
                         {isAbsorbing && isRouting && (
                           <div className="mt-1 flex items-center gap-1">

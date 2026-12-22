@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { IntentType, Thought } from "../types";
 import { ChartRenderer } from "./ChartRenderer";
+import { CardIcon } from "./CardIcon";
 import { getCookieMeta, is30mUnlocked } from "../lib/cookie";
 
 interface ThoughtCardProps {
@@ -192,10 +193,22 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
         </div>
       ) : (
         <div className="mt-3.5">
-          <h3 className="text-[19px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
-            {thought.title}
-          </h3>
-          <p className="mt-1.5 text-[14px] leading-relaxed text-ink-body">
+          <div className="flex items-start gap-3">
+            <CardIcon
+              title={thought.title}
+              projectName={thought.project_name}
+              projectTag={thought.project_tag}
+              intent={thought.intent}
+              domain={thought.domain}
+              chartType={thought.mermaid_or_chart_data?.type}
+              size="md"
+              className="mt-0.5"
+            />
+            <h3 className="min-w-0 flex-1 text-[19px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
+              {thought.title}
+            </h3>
+          </div>
+          <p className="mt-2 text-[14px] leading-relaxed text-ink-body">
             {thought.summary}
           </p>
         </div>
