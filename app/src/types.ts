@@ -73,6 +73,15 @@ export interface RawTranscript {
   thought_ids: string[];
 }
 
+export interface LifeRefinement {
+  id: string;
+  kicker: string;
+  question: string;
+  answer: string;
+  source_project?: string;
+  answered_at: string;
+}
+
 export interface LifeProfile {
   primary_role: string;
   personal_focus: string;
@@ -80,6 +89,7 @@ export interface LifeProfile {
   default_sprint_min: 15 | 30;
   focus_blocker: string;
   nudge_style?: string;
+  refinements?: Record<string, LifeRefinement>;
 }
 
 export interface UserPreferences {

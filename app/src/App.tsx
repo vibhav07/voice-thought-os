@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
@@ -59,6 +59,11 @@ import {
 import { downloadCalendarInvite } from "./lib/ics";
 import { getCookieMeta, UNLOCK_30M_THRESHOLD } from "./lib/cookie";
 import { findMergeTarget, mergeThoughtIntoExisting } from "./lib/mergeThought";
+import {
+  buildLifeQuestionQueue,
+  LIFE_QUESTION_HP_REWARD,
+  type LifeQuestionCard,
+} from "./lib/lifeQuestions";
 import { AuthPortal } from "./components/AuthPortal";
 import { OnboardingFlow } from "./components/OnboardingFlow";
 import { VoiceCapture } from "./components/VoiceCapture";
@@ -107,6 +112,7 @@ export default function App() {
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [isRouting, setIsRouting] = useState(false);
+  const [recentThoughtIds, setRecentThoughtIds] = useState<string[]>([]);
   const [toast, setToast] = useState<{
     msg: string;
     undoIds?: string[];
@@ -119,6 +125,36 @@ export default function App() {
   const [dicePick, setDicePick] = useState<{ thoughtId: string; taskId?: string } | null>(
     null
   );
+  const headerHpRef = useRef<HTMLSpanElement | null>(null);
+  const [hpPulseKey, setHpPulseKey] = useState(0);
+  const [flyingOrbs, setFlyingOrbs] = useState<
+    { id: string; fromX: number; fromY: number; toX: number; toY: number; amount: number }[]
+  >([]);
+
+  const normalizeStatsForToday = (
+    raw: GamificationStats,
+    isDemoUser: boolean
+  ): GamificationStats => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (raw.last_active_date === todayStr) return raw;
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+    const nextStreak =
+      raw.last_active_date === yesterdayStr
+        ? raw.streak_days + 1
+        : isDemoUser
+        ? Math.max(1, raw.streak_days)
+        : 1;
+    return {
+      ...raw,
+      last_active_date: todayStr,
+      streak_days: nextStreak,
+      today_captures: 0,
+      today_focus_min: 0,
+      today_shipped: 0,
+    };
+  };
 
   const userDb = useMemo(
     () => (session ? getUserDb(session.userId) : null),
@@ -180,15 +216,18 @@ export default function App() {
       const storedStats = await userDb!.gamification.get("default");
       if (storedStats) {
         const base = session!.isDemo ? DEFAULT_GAMIFICATION : createFreshGamification();
-        const merged: GamificationStats = {
-          ...base,
-          ...storedStats,
-          hp: typeof storedStats.hp === "number" ? storedStats.hp : base.hp,
-          cookies_completed:
-            typeof storedStats.cookies_completed === "number"
-              ? storedStats.cookies_completed
-              : base.cookies_completed,
-        };
+        const merged: GamificationStats = normalizeStatsForToday(
+          {
+            ...base,
+            ...storedStats,
+            hp: typeof storedStats.hp === "number" ? storedStats.hp : base.hp,
+            cookies_completed:
+              typeof storedStats.cookies_completed === "number"
+                ? storedStats.cookies_completed
+                : base.cookies_completed,
+          },
+          session!.isDemo
+        );
         if (mounted) setStats(merged);
         await userDb!.gamification.put(merged);
       } else {
@@ -212,8 +251,12 @@ export default function App() {
             await userDb!.preferences.put(cloud.preferences);
           }
           if (cloud.gamification) {
-            setStats(cloud.gamification);
-            await userDb!.gamification.put(cloud.gamification);
+            const normalizedCloud = normalizeStatsForToday(
+              cloud.gamification,
+              session!.isDemo
+            );
+            setStats(normalizedCloud);
+            await userDb!.gamification.put(normalizedCloud);
           }
           if (cloud.thoughts.length > 0) {
             await userDb!.thoughts.clear();
@@ -299,14 +342,15 @@ export default function App() {
       >
     >
   ): Promise<GamificationStats> => {
+    const base = normalizeStatsForToday(stats, Boolean(session?.isDemo));
     const next: GamificationStats = {
-      ...stats,
-      today_captures: stats.today_captures + (patch.today_captures || 0),
-      today_focus_min: stats.today_focus_min + (patch.today_focus_min || 0),
-      today_shipped: stats.today_shipped + (patch.today_shipped || 0),
-      xp: stats.xp + (patch.xp || 0),
-      hp: stats.hp + (patch.hp || 0),
-      cookies_completed: stats.cookies_completed + (patch.cookies_completed || 0),
+      ...base,
+      today_captures: base.today_captures + (patch.today_captures || 0),
+      today_focus_min: base.today_focus_min + (patch.today_focus_min || 0),
+      today_shipped: base.today_shipped + (patch.today_shipped || 0),
+      xp: base.xp + (patch.xp || 0),
+      hp: base.hp + (patch.hp || 0),
+      cookies_completed: base.cookies_completed + (patch.cookies_completed || 0),
     };
     setStats(next);
     if (userDb) await userDb.gamification.put(next);
@@ -408,9 +452,15 @@ export default function App() {
       });
       setRecordings((prev) => [rawRec, ...prev]);
 
+      const arrivedIds = persistedList.map((t) => t.id);
+      setRecentThoughtIds((prev) => Array.from(new Set([...prev, ...arrivedIds])));
+      window.setTimeout(() => {
+        setRecentThoughtIds((curr) => curr.filter((id) => !arrivedIds.includes(id)));
+      }, 1500);
+
       const count = persistedList.length;
       await bumpStats({
-        today_captures: count,
+        today_captures: 1,
         xp: Math.min(60, 15 * count),
         hp: Math.min(20, 5 * count),
       });
@@ -757,37 +807,74 @@ export default function App() {
     }
   };
 
-  const handleLifeCardComplete = async (
-    field: keyof LifeProfile,
-    value: string,
-    earnedHp: number
+  const handleLifeQuestionComplete = async (
+    card: LifeQuestionCard,
+    answer: string,
+    originRect: DOMRect | null
   ) => {
     if (!userDb) return;
+    const prevRefinements = prefs.life_profile.refinements || {};
+    const nextRefinements = {
+      ...prevRefinements,
+      [card.id]: {
+        id: card.id,
+        kicker: card.kicker,
+        question: card.question,
+        answer,
+        source_project: card.sourceProject,
+        answered_at: new Date().toISOString(),
+      },
+    };
+    const nextProfile: LifeProfile = {
+      ...prefs.life_profile,
+      ...(card.profileField ? { [card.profileField]: answer } : {}),
+      refinements: nextRefinements,
+    };
     const nextPrefs: UserPreferences = {
       ...prefs,
-      life_profile: {
-        ...prefs.life_profile,
-        [field]: value,
-      },
+      life_profile: nextProfile,
     };
     setPrefs(nextPrefs);
     await userDb.preferences.put(nextPrefs);
     if (session?.isCloud) {
-      void upsertCloudPreferences(session.userId, nextPrefs, Boolean(session.onboarded)).catch(() => undefined);
+      void upsertCloudPreferences(
+        session.userId,
+        nextPrefs,
+        Boolean(session.onboarded)
+      ).catch(() => undefined);
     }
-    await bumpStats({ hp: earnedHp, xp: 10 });
+
+    const amount = LIFE_QUESTION_HP_REWARD;
+    const fromX = originRect
+      ? originRect.left + originRect.width / 2
+      : window.innerWidth / 2;
+    const fromY = originRect
+      ? originRect.top + originRect.height / 2
+      : window.innerHeight / 2;
+    const targetRect = headerHpRef.current?.getBoundingClientRect();
+    const toX = targetRect ? targetRect.left + targetRect.width / 2 : 96;
+    const toY = targetRect ? targetRect.top + targetRect.height / 2 : 28;
+    const orbId = `orb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    setFlyingOrbs((prev) => [...prev, { id: orbId, fromX, fromY, toX, toY, amount }]);
+    window.setTimeout(() => {
+      setFlyingOrbs((prev) => prev.filter((o) => o.id !== orbId));
+      setHpPulseKey((k) => k + 1);
+      void bumpStats({ hp: amount, xp: 10 });
+    }, 620);
   };
 
-  const handleLifeDeckFinish = async (bonusHp: number) => {
+  const handleLifeDeckFinish = async () => {
     if (!userDb) return;
-    const nextPrefs: UserPreferences = { ...prefs, calibrated: true };
-    setPrefs(nextPrefs);
-    await userDb.preferences.put(nextPrefs);
-    if (session?.isCloud) {
-      void upsertCloudPreferences(session.userId, nextPrefs, true).catch(() => undefined);
+    if (!prefs.calibrated) {
+      const nextPrefs: UserPreferences = { ...prefs, calibrated: true };
+      setPrefs(nextPrefs);
+      await userDb.preferences.put(nextPrefs);
+      if (session?.isCloud) {
+        void upsertCloudPreferences(session.userId, nextPrefs, true).catch(() => undefined);
+      }
     }
-    await bumpStats({ hp: bonusHp, xp: 40 });
-    showToast(`Life map tuned · +${bonusHp} HP bonus`);
+    showToast("Life map tuned · +5 HP per question");
   };
 
   const handleSavePrefs = async (next: UserPreferences) => {
@@ -864,6 +951,24 @@ export default function App() {
     return map;
   }, [thoughts]);
 
+  const pendingLifeQuestions = useMemo(
+    () => buildLifeQuestionQueue(thoughts, prefs),
+    [thoughts, prefs]
+  );
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const realTodayCaptures = useMemo(
+    () => allRecordings.filter((r) => r.created_at.slice(0, 10) === todayStr).length,
+    [allRecordings, todayStr]
+  );
+  const displayStats = useMemo(
+    () => ({
+      ...stats,
+      today_captures: session?.isDemo ? stats.today_captures : realTodayCaptures,
+    }),
+    [stats, session?.isDemo, realTodayCaptures]
+  );
+
   // 0. Password recovery link clicked from email -> Set new password
   if (recoveryMode) {
     return (
@@ -895,8 +1000,14 @@ export default function App() {
     );
   }
 
-  const capturePct = Math.min(1, stats.today_captures / Math.max(1, prefs.daily_capture_goal));
-  const focusPct = Math.min(1, stats.today_focus_min / Math.max(1, prefs.daily_focus_goal_min));
+  const capturePct = Math.min(
+    1,
+    displayStats.today_captures / Math.max(1, prefs.daily_capture_goal)
+  );
+  const focusPct = Math.min(
+    1,
+    displayStats.today_focus_min / Math.max(1, prefs.daily_focus_goal_min)
+  );
 
   return (
     <div className="min-h-screen bg-canvas text-ink-primary">
@@ -951,7 +1062,22 @@ export default function App() {
                     serverOnline ? "bg-apple-green" : "bg-ink-tertiary"
                   }`}
                 />
-                {stats.hp} HP · {stats.xp} XP
+                <motion.span
+                  ref={headerHpRef}
+                  data-testid="header-hp-badge"
+                  key={`header-hp-${hpPulseKey}`}
+                  initial={false}
+                  animate={
+                    hpPulseKey > 0
+                      ? { scale: [1, 1.28, 1], color: ["#6E6E73", "#D70015", "#6E6E73"] }
+                      : undefined
+                  }
+                  transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                  className="inline-block origin-left tabular-nums"
+                >
+                  {stats.hp} HP
+                </motion.span>
+                <span>· {stats.xp} XP</span>
               </div>
             </div>
           </button>
@@ -1010,10 +1136,12 @@ export default function App() {
               simulateTranscripts={simulateTranscripts}
               isRouting={isRouting}
               demoMode={demoMode}
+              existingProjects={existingProjects}
+              userProfile={prefs.life_profile}
             />
 
             <FocusRings
-              stats={stats}
+              stats={displayStats}
               prefs={prefs}
               onOpenCalibrate={() => setActiveTab("life")}
               onOpenDice={() => setActiveTab("dice")}
@@ -1170,6 +1298,7 @@ export default function App() {
                           thought={thought}
                           index={idx}
                           cookiesCompleted={stats.cookies_completed}
+                          isJustArrived={recentThoughtIds.includes(thought.id)}
                           onUpdate={(u) => void handleUpdate(u)}
                           onDelete={(id) => void handleDelete(id)}
                           onExportMarkdown={(t) => void handleExportMarkdown(t)}
@@ -1202,13 +1331,14 @@ export default function App() {
 
         {activeTab === "life" && (
           <StructureLifeDeck
-            profile={prefs.life_profile}
-            calibrated={prefs.calibrated}
+            thoughts={thoughts}
+            prefs={prefs}
             hp={stats.hp}
-            onCompleteCard={(field, value, earnedHp) =>
-              void handleLifeCardComplete(field, value, earnedHp)
+            hpPulseKey={hpPulseKey}
+            onCompleteQuestion={(card, answer, originRect) =>
+              void handleLifeQuestionComplete(card, answer, originRect)
             }
-            onFinishDeck={(bonusHp) => void handleLifeDeckFinish(bonusHp)}
+            onFinishCoreDeck={() => void handleLifeDeckFinish()}
           />
         )}
 
@@ -1290,6 +1420,14 @@ export default function App() {
                 )}
                 <Icon className="relative z-10 h-4 w-4" strokeWidth={active ? 2.4 : 2} />
                 <span className="relative z-10">{tab.label}</span>
+                {tab.id === "life" && pendingLifeQuestions.length > 0 && (
+                  <span
+                    data-testid="nav-life-badge"
+                    className="relative z-10 ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-apple-blue px-1 text-[9px] font-bold leading-none text-white tabular-nums"
+                  >
+                    {pendingLifeQuestions.length}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1309,7 +1447,37 @@ export default function App() {
         simulateTranscripts={simulateTranscripts}
         onCapture={handleCapture}
         onClose={() => setDriveOpen(false)}
+        existingProjects={existingProjects}
+        userProfile={prefs.life_profile}
       />
+
+      {/* Flying +5 HP Orb Overlay */}
+      <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
+        <AnimatePresence>
+          {flyingOrbs.map((orb) => {
+            const midX = (orb.fromX + orb.toX) / 2 - 48;
+            const midY = Math.max(48, (orb.fromY + orb.toY) / 2 - 20);
+            return (
+              <motion.div
+                key={orb.id}
+                data-testid="flying-hp-orb"
+                initial={{ x: orb.fromX, y: orb.fromY, scale: 0.9, opacity: 1 }}
+                animate={{
+                  x: [orb.fromX, midX, orb.toX],
+                  y: [orb.fromY, midY, orb.toY],
+                  scale: [0.95, 1.18, 0.72],
+                  opacity: [1, 1, 1, 0],
+                }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute -left-7 -top-3.5 inline-flex items-center gap-1 rounded-full bg-[#D70015] px-2.5 py-1 text-[11px] font-bold text-white shadow-[0_8px_20px_rgba(215,0,21,0.45)]"
+              >
+                +{orb.amount} HP
+              </motion.div>
+            );
+          })}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

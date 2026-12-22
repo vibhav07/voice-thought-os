@@ -1,98 +1,34 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Mic, Square, ArrowRight, Check, Heart, RotateCcw, Sparkles } from "lucide-react";
-import type { LifeProfile } from "../types";
+import {
+  Mic,
+  Square,
+  ArrowRight,
+  Check,
+  Heart,
+  RotateCcw,
+  Sparkles,
+  Brain,
+} from "lucide-react";
+import type { Thought, UserPreferences } from "../types";
+import {
+  buildLifeQuestionQueue,
+  CORE_LIFE_QUESTIONS,
+  type LifeQuestionCard,
+} from "../lib/lifeQuestions";
 
 interface StructureLifeDeckProps {
-  profile: LifeProfile;
-  calibrated: boolean;
+  thoughts: Thought[];
+  prefs: UserPreferences;
   hp: number;
-  onCompleteCard: (field: keyof LifeProfile, value: string, earnedHp: number) => void;
-  onFinishDeck: (bonusHp: number) => void;
+  hpPulseKey: number;
+  onCompleteQuestion: (
+    card: LifeQuestionCard,
+    answer: string,
+    originRect: DOMRect | null
+  ) => void;
+  onFinishCoreDeck: () => void;
 }
-
-interface QuestionCard {
-  id: keyof LifeProfile;
-  kicker: string;
-  question: string;
-  subtitle: string;
-  options: string[];
-  placeholder: string;
-  hpReward: number;
-}
-
-const QUESTIONS: QuestionCard[] = [
-  {
-    id: "primary_role",
-    kicker: "Work Rhythm",
-    question: "What takes up most of your weekday?",
-    subtitle: "Helps ThoughtOS spot work recordings and route them into the right projects.",
-    options: [
-      "Product / Strategy",
-      "Engineering / Building",
-      "Design / Creative",
-      "Operations / Founding",
-    ],
-    placeholder: "Or speak / type your exact role…",
-    hpReward: 20,
-  },
-  {
-    id: "personal_focus",
-    kicker: "Personal Life",
-    question: "What personal goal matters most this month?",
-    subtitle: "So reminders, reading, and errands stay neatly grouped outside work.",
-    options: [
-      "Visa & Travel Admin",
-      "Health & Consistency",
-      "Reading & Skill Growth",
-      "Side Project Launch",
-    ],
-    placeholder: "Or say what you’re working on personally…",
-    hpReward: 20,
-  },
-  {
-    id: "peak_energy_window",
-    kicker: "Energy Map",
-    question: "When does your brain feel sharpest?",
-    subtitle: "We’ll save High-HP Dopamine Cookies for your peak hours.",
-    options: [
-      "Early morning (06:00–09:30)",
-      "Late morning (09:30–12:30)",
-      "Afternoon (14:00–17:30)",
-      "Late night (21:00–00:30)",
-    ],
-    placeholder: "Or describe your natural energy rhythm…",
-    hpReward: 20,
-  },
-  {
-    id: "focus_blocker",
-    kicker: "Friction Check",
-    question: "What usually breaks your focus?",
-    subtitle: "Helps the Roll the Dice picker give you the easiest possible starting cookie.",
-    options: [
-      "Too many small tasks at once",
-      "Big intimidating projects",
-      "Meetings & Slack pings",
-      "Starting feels too heavy",
-    ],
-    placeholder: "Or share your honest focus blocker…",
-    hpReward: 20,
-  },
-  {
-    id: "nudge_style",
-    kicker: "Coaching Style",
-    question: "How should ThoughtOS nudge you?",
-    subtitle: "Sets the tone for your daily rings, confetti wins, and drive confirmations.",
-    options: [
-      "Calm & minimal",
-      "Playful game-like XP",
-      "Direct coach energy",
-      "Gentle low-pressure",
-    ],
-    placeholder: "Or tell us how you like to be encouraged…",
-    hpReward: 20,
-  },
-];
 
 type SpeechRecognitionLike = {
   continuous: boolean;
@@ -106,21 +42,35 @@ type SpeechRecognitionLike = {
 };
 
 export function StructureLifeDeck({
-  profile,
-  calibrated,
+  thoughts,
+  prefs,
   hp,
-  onCompleteCard,
-  onFinishDeck,
+  hpPulseKey,
+  onCompleteQuestion,
+  onFinishCoreDeck,
 }: StructureLifeDeckProps) {
-  const [idx, setIdx] = useState(0);
-  const [done, setDone] = useState(calibrated);
+  const [replayCore, setReplayCore] = useState(false);
+  const [replayIdx, setReplayIdx] = useState(0);
   const [customText, setCustomText] = useState("");
   const [selectedOpt, setSelectedOpt] = useState<string>("");
   const [listening, setListening] = useState(false);
-  const [flashHp, setFlashHp] = useState<number | null>(null);
+  const [lastAwarded, setLastAwarded] = useState<{ id: number; amount: number } | null>(null);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const ctaRef = useRef<HTMLButtonElement | null>(null);
 
-  const card = QUESTIONS[idx];
+  const liveQueue = useMemo(
+    () => buildLifeQuestionQueue(thoughts, prefs),
+    [thoughts, prefs]
+  );
+
+  const activeQueue = replayCore ? CORE_LIFE_QUESTIONS : liveQueue;
+  const activeIdx = replayCore ? replayIdx : 0;
+  const card = activeQueue[activeIdx] ?? null;
+
+  const refinements = useMemo(() => {
+    const map = prefs.life_profile.refinements || {};
+    return Object.values(map).sort((a, b) => b.answered_at.localeCompare(a.answered_at));
+  }, [prefs.life_profile.refinements]);
 
   const startVoice = () => {
     if (listening) {
@@ -159,26 +109,46 @@ export function StructureLifeDeck({
   };
 
   const handleNext = () => {
-    const answer = (customText.trim() || selectedOpt || String(profile[card.id] || "")).trim();
+    if (!card) return;
+    const fallbackProfileValue = card.profileField
+      ? String(prefs.life_profile[card.profileField] || "")
+      : "";
+    const answer = (customText.trim() || selectedOpt || fallbackProfileValue).trim();
     if (!answer) return;
 
-    onCompleteCard(card.id, answer, card.hpReward);
-    setFlashHp(card.hpReward);
-    window.setTimeout(() => setFlashHp(null), 900);
+    const originRect = ctaRef.current?.getBoundingClientRect() ?? null;
+    const stampId = Date.now();
+    setLastAwarded({ id: stampId, amount: card.hpReward });
+    window.setTimeout(() => {
+      setLastAwarded((curr) => (curr?.id === stampId ? null : curr));
+    }, 950);
 
+    onCompleteQuestion(card, answer, originRect);
     setCustomText("");
     setSelectedOpt("");
-    if (idx + 1 < QUESTIONS.length) {
-      setIdx((n) => n + 1);
-    } else {
-      setDone(true);
-      onFinishDeck(50);
+
+    if (replayCore) {
+      if (replayIdx + 1 < CORE_LIFE_QUESTIONS.length) {
+        setReplayIdx((n) => n + 1);
+      } else {
+        setReplayCore(false);
+        setReplayIdx(0);
+        onFinishCoreDeck();
+      }
+    } else if (!prefs.calibrated && card.kind === "core") {
+      const remainingCore = liveQueue.filter(
+        (q) => q.kind === "core" && q.id !== card.id
+      );
+      if (remainingCore.length === 0) {
+        onFinishCoreDeck();
+      }
     }
   };
 
   const currentAnswer = customText.trim() || selectedOpt;
+  const adaptiveRemaining = liveQueue.filter((q) => q.kind === "adaptive").length;
 
-  if (done) {
+  if (!card) {
     return (
       <motion.section
         initial={{ opacity: 0, y: 12 }}
@@ -193,40 +163,76 @@ export function StructureLifeDeck({
             Your life map is tuned
           </h2>
           <p className="mt-1.5 text-sm text-ink-secondary">
-            ThoughtOS now uses these answers whenever you capture a voice note or roll a Dopamine Cookie.
+            All caught up! New +5 HP questions appear automatically as you capture more thoughts, projects, and deadlines.
           </p>
 
-          <div className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-apple-red/[0.08] px-3.5 py-1 text-xs font-semibold text-[#D70015]">
+          <motion.div
+            key={`summary-hp-${hpPulseKey}`}
+            initial={false}
+            animate={{ scale: [1, 1.14, 1] }}
+            transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-apple-red/[0.08] px-3.5 py-1 text-xs font-semibold text-[#D70015]"
+          >
             <Heart className="h-3.5 w-3.5 fill-current" />
-            {hp} HP earned
-          </div>
+            <span className="tabular-nums">{hp} HP total</span>
+          </motion.div>
 
           <div className="mt-6 space-y-2 text-left">
-            {QUESTIONS.map((q) => (
-              <div key={q.id} className="rounded-2xl bg-subtle/70 px-4 py-2.5">
-                <p className="text-[11px] font-medium text-ink-tertiary">{q.kicker}</p>
-                <p className="mt-0.5 text-sm font-medium text-ink-primary">
-                  {String(profile[q.id] || "Not set")}
-                </p>
-              </div>
-            ))}
+            {CORE_LIFE_QUESTIONS.map((q) => {
+              const value = q.profileField
+                ? String(prefs.life_profile[q.profileField] || "Not set")
+                : "Not set";
+              return (
+                <div key={q.id} className="rounded-2xl bg-subtle/70 px-4 py-2.5">
+                  <p className="text-[11px] font-medium text-ink-tertiary">{q.kicker}</p>
+                  <p className="mt-0.5 text-sm font-medium text-ink-primary">{value}</p>
+                </div>
+              );
+            })}
           </div>
+
+          {refinements.some((r) => !CORE_LIFE_QUESTIONS.some((c) => c.id === r.id)) && (
+            <div className="mt-5 border-t border-black/[0.06] pt-5 text-left">
+              <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-apple-blue">
+                <Brain className="h-3.5 w-3.5" />
+                Learned from your thoughts
+              </div>
+              <div className="space-y-2">
+                {refinements
+                  .filter((r) => !CORE_LIFE_QUESTIONS.some((c) => c.id === r.id))
+                  .slice(0, 6)
+                  .map((r) => (
+                    <div key={r.id} className="rounded-2xl bg-apple-blue/[0.05] px-4 py-2.5">
+                      <p className="text-[11px] font-medium text-apple-blue">{r.kicker}</p>
+                      <p className="mt-0.5 text-xs text-ink-secondary">{r.question}</p>
+                      <p className="mt-1 text-sm font-medium text-ink-primary">{r.answer}</p>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
 
           <button
             type="button"
             onClick={() => {
-              setIdx(0);
-              setDone(false);
+              setReplayIdx(0);
+              setReplayCore(true);
             }}
             className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-ink-primary px-5 py-2.5 text-xs font-medium text-white hover:bg-ink-body transition"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Replay Cards (+HP)
+            Replay Core Cards (+5 HP each)
           </button>
         </div>
       </motion.section>
     );
   }
+
+  const totalCount = activeQueue.length;
+  const displayPos = replayCore ? replayIdx + 1 : 1;
+  const progressRatio = replayCore
+    ? (replayIdx + 1) / Math.max(1, totalCount)
+    : 1 / Math.max(1, totalCount);
 
   return (
     <motion.section
@@ -240,63 +246,95 @@ export function StructureLifeDeck({
           <span className="text-xs font-semibold text-ink-primary">
             Structure Your Life
           </span>
-          <span className="text-xs tabular-nums text-ink-tertiary">
-            {idx + 1} / {QUESTIONS.length}
+          <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium tabular-nums text-ink-secondary">
+            {replayCore
+              ? `${displayPos} / ${totalCount}`
+              : `${totalCount} question${totalCount === 1 ? "" : "s"}`}
           </span>
         </div>
 
-        <div className="relative inline-flex items-center gap-1.5 rounded-full bg-apple-red/[0.09] px-3 py-1 text-xs font-semibold text-[#D70015]">
+        <motion.div
+          key={`deck-hp-${hpPulseKey}`}
+          initial={false}
+          animate={hpPulseKey > 0 ? { scale: [1, 1.22, 1] } : undefined}
+          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+          className="relative inline-flex items-center gap-1.5 rounded-full bg-apple-red/[0.09] px-3 py-1 text-xs font-semibold text-[#D70015]"
+        >
           <Heart className="h-3.5 w-3.5 fill-current" />
           <span className="tabular-nums">{hp} HP</span>
           <AnimatePresence>
-            {flashHp && (
+            {lastAwarded && (
               <motion.span
-                initial={{ opacity: 1, y: 0 }}
-                animate={{ opacity: 0, y: -22 }}
+                key={lastAwarded.id}
+                initial={{ opacity: 1, y: 0, scale: 0.9 }}
+                animate={{ opacity: 0, y: -26, scale: 1.08 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.75 }}
-                className="pointer-events-none absolute -top-3 right-0 text-xs font-bold text-apple-green"
+                transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute -top-3 right-0 text-xs font-bold text-[#248A3D]"
               >
-                +{flashHp} HP
+                +{lastAwarded.amount} HP
               </motion.span>
             )}
           </AnimatePresence>
-        </div>
+        </motion.div>
       </div>
 
-      {/* Progress Segmented Dots */}
+      {/* Progress Bar */}
       <div className="mb-5 flex gap-1.5 px-1">
-        {QUESTIONS.map((_, i) => (
-          <div key={i} className="h-1 flex-1 overflow-hidden rounded-full bg-black/[0.07]">
+        {replayCore ? (
+          CORE_LIFE_QUESTIONS.map((q, i) => (
+            <div key={q.id} className="h-1 flex-1 overflow-hidden rounded-full bg-black/[0.07]">
+              <motion.div
+                className="h-full rounded-full bg-apple-blue"
+                initial={false}
+                animate={{ width: i <= replayIdx ? "100%" : "0%" }}
+                transition={{ duration: 0.3 }}
+              />
+            </div>
+          ))
+        ) : (
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/[0.07]">
             <motion.div
-              className="h-full rounded-full bg-apple-blue"
+              className="h-full rounded-full bg-gradient-to-r from-apple-blue to-apple-purple"
               initial={false}
-              animate={{ width: i <= idx ? "100%" : "0%" }}
-              transition={{ duration: 0.3 }}
+              animate={{ width: `${Math.max(12, Math.round(progressRatio * 100))}%` }}
+              transition={{ duration: 0.35 }}
             />
           </div>
-        ))}
+        )}
       </div>
 
       {/* Stacked Interactive Question Card */}
       <div className="relative min-h-[420px]">
-        {/* Subtle depth card behind */}
-        <div className="pointer-events-none absolute inset-x-4 top-3 bottom-[-10px] rounded-[28px] border border-black/[0.04] bg-white/60 shadow-apple-sm" />
+        {totalCount > 1 && (
+          <div className="pointer-events-none absolute inset-x-4 top-3 bottom-[-10px] rounded-[28px] border border-black/[0.04] bg-white/60 shadow-apple-sm" />
+        )}
 
         <AnimatePresence mode="wait">
           <motion.div
             key={card.id}
-            initial={{ opacity: 0, x: 40, scale: 0.97 }}
+            initial={{ opacity: 0, x: 28, scale: 0.98 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: -40, scale: 0.97 }}
-            transition={{ type: "spring", stiffness: 340, damping: 28 }}
+            exit={{ opacity: 0, x: -28, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className="apple-card relative z-10 flex flex-col rounded-[28px] p-6 sm:p-7"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-apple-blue">
-                <Sparkles className="h-3 w-3" />
-                {card.kicker}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-apple-blue">
+                  {card.kind === "adaptive" ? (
+                    <Brain className="h-3 w-3" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" />
+                  )}
+                  {card.kicker}
+                </span>
+                {card.kind === "adaptive" && (
+                  <span className="rounded-full bg-apple-purple/[0.1] px-2 py-0.5 text-[10px] font-semibold text-apple-purple">
+                    From your thoughts
+                  </span>
+                )}
+              </div>
               <span className="rounded-full bg-apple-green/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#248A3D]">
                 +{card.hpReward} HP
               </span>
@@ -368,18 +406,26 @@ export function StructureLifeDeck({
 
             {/* Next Card CTA */}
             <motion.button
+              ref={ctaRef}
               type="button"
+              data-testid="life-next-btn"
               whileTap={{ scale: 0.97 }}
               onClick={handleNext}
               disabled={!currentAnswer}
               className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-apple-blue py-3 text-sm font-medium text-white shadow-[0_8px_20px_-6px_rgba(0,113,227,0.45)] hover:bg-apple-blueHover disabled:bg-black/10 disabled:text-ink-tertiary disabled:shadow-none transition"
             >
-              {idx + 1 === QUESTIONS.length ? "Finish & Claim +50 HP" : "Next Card"}
+              {totalCount === 1 ? "Save Answer (+5 HP)" : "Next Card (+5 HP)"}
               <ArrowRight className="h-4 w-4" />
             </motion.button>
           </motion.div>
         </AnimatePresence>
       </div>
+
+      {!replayCore && adaptiveRemaining > 0 && (
+        <p className="mt-5 text-center text-[11px] text-ink-tertiary">
+          {adaptiveRemaining} adaptive question{adaptiveRemaining === 1 ? "" : "s"} tailored from your captured ideas & deadlines.
+        </p>
+      )}
     </motion.section>
   );
 }

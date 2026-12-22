@@ -14,12 +14,14 @@ import {
 } from "lucide-react";
 import type { IntentType, Thought } from "../types";
 import { ChartRenderer } from "./ChartRenderer";
+import { CardIcon } from "./CardIcon";
 import { getCookieMeta, is30mUnlocked } from "../lib/cookie";
 
 interface ThoughtCardProps {
   thought: Thought;
   index: number;
   cookiesCompleted: number;
+  isJustArrived?: boolean;
   onUpdate: (updated: Thought) => void;
   onDelete: (id: string) => void;
   onExportMarkdown: (thought: Thought) => void;
@@ -41,6 +43,7 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
   {
     thought,
     cookiesCompleted,
+    isJustArrived = false,
     onUpdate,
     onDelete,
     onExportMarkdown,
@@ -96,7 +99,13 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
       }}
       data-testid="thought-card"
       data-intent={thought.intent}
-      className="apple-card flex flex-col rounded-[24px] p-6 transition-shadow duration-300"
+      className={`apple-card flex flex-col rounded-[24px] p-6 transition-all duration-700 ${
+        isJustArrived
+          ? isWork
+            ? "ring-2 ring-apple-blue/30 shadow-[0_8px_32px_rgba(0,113,227,0.12)]"
+            : "ring-2 ring-apple-purple/30 shadow-[0_8px_32px_rgba(175,82,222,0.12)]"
+          : ""
+      }`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -184,10 +193,22 @@ export const ThoughtCard = forwardRef<HTMLElement, ThoughtCardProps>(function Th
         </div>
       ) : (
         <div className="mt-3.5">
-          <h3 className="text-[19px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
-            {thought.title}
-          </h3>
-          <p className="mt-1.5 text-[14px] leading-relaxed text-ink-body">
+          <div className="flex items-start gap-3">
+            <CardIcon
+              title={thought.title}
+              projectName={thought.project_name}
+              projectTag={thought.project_tag}
+              intent={thought.intent}
+              domain={thought.domain}
+              chartType={thought.mermaid_or_chart_data?.type}
+              size="md"
+              className="mt-0.5"
+            />
+            <h3 className="min-w-0 flex-1 text-[19px] font-semibold leading-snug tracking-[-0.02em] text-ink-primary">
+              {thought.title}
+            </h3>
+          </div>
+          <p className="mt-2 text-[14px] leading-relaxed text-ink-body">
             {thought.summary}
           </p>
         </div>
