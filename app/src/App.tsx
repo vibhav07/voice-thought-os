@@ -44,6 +44,7 @@ import {
 import {
   deleteCloudThought,
   fetchCloudState,
+  supabase,
   upsertCloudPreferences,
   upsertCloudStats,
   upsertCloudThought,
@@ -80,6 +81,9 @@ const DOCK_TABS: { id: AppTab; label: string; icon: typeof Mic }[] = [
 
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => getActiveSession());
+  const [recoveryMode, setRecoveryMode] = useState(
+    () => typeof window !== "undefined" && window.location.hash.includes("type=recovery")
+  );
   const [activeTab, setActiveTab] = useState<AppTab>("inbox");
   const [thoughts, setThoughts] = useState<Thought[]>([]);
   const [prefs, setPrefs] = useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -112,6 +116,20 @@ export default function App() {
       setToast((curr) => (curr?.msg === msg ? null : curr));
     }, undoId ? 5200 : 3200);
   };
+
+  useEffect(() => {
+    if (!supabase) return;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setRecoveryMode(true);
+      }
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (!session || !userDb) return;
@@ -524,6 +542,20 @@ export default function App() {
     }
     return map;
   }, [thoughts]);
+
+  // 0. Password recovery link clicked from email -> Set new password
+  if (recoveryMode) {
+    return (
+      <AuthPortal
+        initialMode="reset"
+        onRecoveryDone={() => setRecoveryMode(false)}
+        onAuthenticated={(s) => {
+          setRecoveryMode(false);
+          setSession(s);
+        }}
+      />
+    );
+  }
 
   // 1. Unauthenticated -> Show Apple-style Auth Portal
   if (!session) {
